@@ -124,6 +124,8 @@ setup again.
 | ROM | Page | Bank |
 |---|---|---|
 | A module in a port | 8 to F, usually 8 | 1 |
+| Card reader | E | 1 |
+| Take-over ROM: service module, diagnostic ROM | 4 | 1 |
 | Timer ROM | 5 | 1 |
 | Printer, HP-IL | 6, 7 | 1 |
 | HP-41CX extended functions | 3 | 1 |
@@ -131,7 +133,7 @@ setup again.
 
 Page 4 belongs to no port. The mainframe calls address 4000 at every wake-up, so that a ROM there, such as HP's service
 module, can take over the calculator. HP calls that entry `DIAGNOSTIC`. With no ROM there the word reads as 0 and the call returns
-at once.
+at once. The printer ROM of the HP-IL module also moves to page 4 when its switch disables it.
 
 Ghidra can name a call only if there is memory at its target. So the setup adds blocks of one word, such as
 `ROM4000_absent`, for `DIAGNOSTIC` and for the printer's entry points `PRT1` to `PRT15` while pages 4 and 6 are not loaded.
