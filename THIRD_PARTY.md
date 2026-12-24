@@ -24,6 +24,9 @@ Nothing was copied from these:
 - HP's instruction table for the VASM assembler, and HP's VASM listing of the extended functions ROM
   (released by PPC as "NOMAS", not manufacturer supported): mnemonics, encodings and test material. Neither
   is included.
+- HP's VASM listing of the HP-41C mainframe, in the retyped version at
+  <https://literature.hpcalc.org/community/hp41-vasm-gff-remake.pdf>: its notes on which registers a routine takes
+  were used to check the inferred inputs.
 - Eric Smith's [nonpareil](https://github.com/brouhaha/nonpareil) simulator: used to check behaviour that
   HP's table leaves open, such as the G register with the pointer at digit 13, `C=DATA`, the bank switch
   instructions and what the timer chip's registers do.

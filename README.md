@@ -6,7 +6,7 @@ calculator was called Coconut inside HP.
 
 | ROM | What you get |
 |---|---|
-| **HP-41C/CV mainframe** (NUT0-NUT2) | 9,736 instructions in 708 functions, 634 of them with HP's own name; all calculator commands named from the ROM's function table |
+| **HP-41C/CV mainframe** (NUT0-NUT2) | 9,736 instructions in 708 functions, 634 of them with HP's own name; all calculator commands named from the ROM's function table; typed register inputs for 526 of them |
 | **HP-41CX mainframe** (XNUT0-XNUT2) | The same, with the parts that HP changed for the CX taken into account |
 | **Extended functions** (revision 1A) | All 48 functions, and HP's labels carried over from the VASM listing of a later revision |
 | **Any other plug-in ROM** | Functions named from the ROM's own function table, user programs shown step by step, bank switching as overlays |
@@ -51,27 +51,28 @@ void R_SUB(void)                    /* X<>Y
                                     }
 ```
 
-`RDN` calls `RDNSUB`, which rolls the stack up twice and then runs on into the code of `R^SUB` for the third
-time. `%` subtracts 2 from the exponent of Y, then multiplies by X:
+`%` subtracts 2 from the exponent of Y, then multiplies by X. `STO*` multiplies the register at the address in the X
+field of N. Their inputs and types are worked out from the code:
 
 ```c
-void RDNSUB(void)                   /* %
-                                       function code 4C
-{                                      entered in decimal mode with N = stack X
-  R_SUB();                             and A = stack Y, both checked to be a number */
-  R_SUB();
-  C = stk_T;                        void PCT(void)
-  stk_T = stk_Z;                    {
-  stk_Z = stk_Y;                      A_x = bcd_sub(A_x,1,3);
-  stk_Y = stk_X;                      A_x = bcd_sub(A_x,1,3);
-  A = stk_X;                          C = N;
-  stk_X = C;                          MP2_10();
-  return;                             NFRX();
-}                                     return;
-                                    }
+/* %                                    /* ST*
+   function code 4C                        function code 94 */
+   entered in decimal mode with
+   N = stack X and A = stack Y ... */   void STO_(hpnum B,hpnum M,regaddr N_x)
+
+void PCT(hpnum A,hpnum N)               {
+                                          SEPXY(B,M);
+{                                         MP2_10(A,C);
+  A._6_2_ = bcd_sub(A._6_2_,1,3);         NFRST(C,N_x);
+  A._6_2_ = bcd_sub(A._6_2_,1,3);         return;
+  C = N;                                }
+  MP2_10(CONCAT62(A._0_6_,A._6_2_),N);
+  NFRX(C);
+  return;
+}
 ```
 
-All of this is the decompiler's own output; only the line breaks in the comment of `%` were moved.
+All of this is the decompiler's own output; only the comment of `%` was shortened.
 
 ## Requirements
 
@@ -105,7 +106,7 @@ Ghidra settings folder to prevent that.
    **default**. Leave the base address at 0.
 3. Open it in the CodeBrowser and answer **No** to "analyze now?".
 4. **Window > Script Manager**, category **HP41**, run **HP41SetupROM.java**. It adds the files for pages 1 and 2
-   by itself, names the memory blocks `ROM0`, `ROM1` and `ROM2`, and takes a few seconds.
+   by itself, names the memory blocks `ROM0`, `ROM1` and `ROM2`, and takes about 20 seconds.
 5. Press **G** and go to a name (`X<>Y`, `R^SUB`, `NFRPU`) or an address (`14ED`).
 
 Addresses are the real Nut addresses, counted in words. Auto-analysis is not needed, and does no harm.
@@ -260,6 +261,36 @@ pointers P and Q and the selected data address (`DADD`) are treated as local, so
 `in_P` or `extraout_P` means: the value it had on entry, or that the last call left. To see every assignment,
 choose the compiler **all state visible** when importing.
 
+### Inputs and data types
+
+Nut routines have no declared parameters. The setup works them out: it follows every digit of A, B, C, M, N and G from the
+start of a routine to the places where it is used, through copies, rotations and calls. A digit that is used before the
+routine sets it is an input, and how it is used gives the type. The input becomes a parameter that has the name of
+its register, so the body reads as before and every call shows what is passed: `MP2_10(A,C)`.
+
+| Type | What it is |
+|---|---|
+| `hpnum` | A number: sign, ten-digit mantissa and exponent in a whole register |
+| `hpsignexp`, `hpmantissa` | The two halves of HP's 13-digit form: sign and exponent in one register, mantissa in another |
+| `hpval` | Goes to the stack without arithmetic: a number or an alpha string |
+| `memaddr` | A program address in digits 3-0: byte in digit 3, register in digits 2-0 |
+| `regaddr` | A register address in the X field |
+| `romaddr` | A ROM address in digits 6-3 |
+| `bin12`, `hpbyte` | A binary number in the X field, or in digits 1-0 only |
+| `lcdchar` | A character in G |
+| `ptrdigit` | The pointer P or Q, when callers use different values |
+| `hpreg` | Used, but the use does not tell what it is |
+| `alpha7`, `hpflags` | Types of the ALPHA registers and of the flags register |
+
+- The evidence is the comment of each parameter (**Edit Function**, or hover over it): `digits 3-0: binary arithmetic, data address`.
+- Inputs that are not in the signature are in the routine's comment: `also reads: status S5; P = 3; chip 0 selected`.
+- An assignment to a parameter is an assignment to the register, and it is still there when the routine returns.
+- Outputs are not worked out; the return type is always `void`.
+- Where one digit is used both as a number and as an address, the console and the parameter comment say so.
+- The types are in the Data Type Manager under **HP41**, and in the archive **hp41** for other programs.
+
+If you know better, change the signature with **Edit Function**. Running the setup again undoes that.
+
 ### Pointer fields
 
 What `A=C WPT` does depends on the pointer. The setup follows the pointer through all routines and calls, and
@@ -315,6 +346,10 @@ the functions of all loaded ROMs.
   HP names. No mnemonic disagreed: the ones the comparison could not match by itself were looked at one by one, and all
   are misread characters or HP's macros. About 40% of the listing's lines could not be compared, because they were
   unreadable or belong to code that differs between the revisions.
+- **Inputs:** compared with HP's own notes for 87 routines (71 in the mainframe listing, the rest in the extended functions
+  listing). For 84 of them the setup finds every register that HP names, for 58 exactly the same digits, and for
+  14 it lists additional registers. The other three: `RG9LCD` loads the register itself, `ENRGAD` reads A where HP's
+  comment says C, and `NLT020` continues in the printer ROM, which was not loaded.
 - **Against a second decoder:** all instructions in all ROM sets were compared with an independent decoder.
 - **Labels:** the function names stored in the ROM agree with HP's labels at the addresses in its function table, and
   every mainframe label tried as a starting point leads to valid code.
@@ -331,8 +366,13 @@ One correction to HP's instruction table: it gives octal 1044 as the base of `HP
   from HP's conventions, so some of it stays undefined: in the Advantage about 40% of the second bank is
   disassembled. Press **D** at an address to go on by hand.
 - The bank that is active is not tracked: calls from other pages go to bank 1.
-- For the Advantage, the adder mode is known for only about half of the arithmetic instructions, because most
-  of its entry points are reached through its own bank switching code. Unknown is shown as hexadecimal.
+- The adder mode is unknown for a few percent of the arithmetic instructions. Unknown is shown as hexadecimal.
+- A mainframe routine is shown in the adder mode that the mainframe uses it in. Where a module calls it in the other
+  mode, its comment says so.
+- Types are inferred. More than a third of the inputs only get the general type `hpreg`, and inputs that matter only on a rare
+  path are listed like any other.
+- Two routines of the extended functions, `SAPHSB` and `SAPHS5`, show one call without its arguments, because Ghidra's
+  decompiler fails with them. Their comments say which.
 - The mainframe labels are for the C and CV. In the CX, labels inside changed code are left out unless something
   still goes there. The CX's own additions have no HP names.
 - The main loop is one large piece of code that many routines run into. Functions there (`NFRPU`, `WKUP20`,
@@ -347,8 +387,9 @@ One correction to HP's instruction table: it gives octal 1044 as the base of `HP
 | `ghidra_Nut.zip` | The extension to install, made by `build.py` |
 | `Nut/data/languages` | The processor description. `nut.slaspec` is the main file; the two `.sinc` files are generated |
 | `Nut/data/labels` | HP's labels, with their own licence |
+| `Nut/data/typeinfo` | The data types as an archive |
 | `Nut/ghidra_scripts` | `HP41SetupROM.java`, `HP41AddModule.java` |
-| `Nut/dev` | The generators for the `.sinc` and `.cspec` files, and the semantics test |
+| `Nut/dev` | The generators for the `.sinc`, `.cspec` and `.gdt` files, and the semantics test |
 
 After a change to the generators: `python Nut/dev/gen_fields.py`, `python Nut/dev/gen_slaspec_tables.py`,
 `python Nut/dev/mkcspec.py`, then `python build.py`.

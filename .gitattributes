@@ -2,3 +2,4 @@
 Nut/data/labels/SYSTEMLABELS.TXT -text
 *.zip binary
 *.png binary
+*.gdt binary

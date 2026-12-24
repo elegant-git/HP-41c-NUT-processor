@@ -17,6 +17,7 @@ import java.util.*;
 import generic.jar.ResourceFile;
 import ghidra.app.cmd.disassemble.DisassembleCommand;
 import ghidra.app.cmd.function.CreateFunctionCmd;
+import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.script.GhidraScript;
 import ghidra.framework.options.Options;
 import ghidra.program.model.address.*;
@@ -25,6 +26,7 @@ import ghidra.program.model.lang.Register;
 import ghidra.program.model.lang.RegisterValue;
 import ghidra.program.model.listing.*;
 import ghidra.program.model.mem.*;
+import ghidra.program.model.pcode.HighFunctionDBUtil;
 import ghidra.program.model.pcode.JumpTable;
 import ghidra.program.model.symbol.*;
 
@@ -459,6 +461,11 @@ public class HP41SetupROM extends GhidraScript {
 
 	Map<Integer, int[]> entryState = new HashMap<>(), state = new HashMap<>();
 
+	/** mainframe routines that a module calls in another adder mode than the mainframe does */
+	Set<Integer> otherMode = new TreeSet<>();
+
+	static int x0(int[] x) { return x == null ? BOT : x[DEC]; }
+
 	void analyze(Map<Integer, int[]> roots) throws Exception {
 		for (int round = 0; round < 6; round++) {
 			noReturn.clear();
@@ -475,20 +482,33 @@ public class HP41SetupROM extends GhidraScript {
 			}
 			entryState.clear();
 			for (int f : exits.keySet()) entryState.put(f, roots.containsKey(f) ? roots.get(f).clone() : fill(BOT));
+			// a module may call a mainframe routine in the other adder mode; the mainframe's own calls decide what the
+			// routine is written for, and modules only count for routines that the mainframe itself does not call
+			Set<Integer> decided = null;
+			for (int stage = 0; stage < 2; stage++) {
+			if (stage == 1) { decided = new HashSet<>(); for (int f : exits.keySet()) if (entryState.get(f)[DEC] != BOT) decided.add(f); }
+			Set<Integer> fixed = decided;
 			boolean ch = true;
 			while (ch) {
 				monitor.checkCancelled();
 				boolean[] c = { false };
 				for (int f : exits.keySet()) {
 					int[] e = entryState.get(f);
-					if (e[DEC] == BOT) continue;
+					if (e[P] == BOT) continue;
 					flow(f, fill(BOT), (t, s) -> {
-						int[] x = entryState.get(t);
-						if (x != null && merge(x, resolve(s, e))) c[0] = true;
+						int[] x = entryState.get(t), r = resolve(s, e);
+						if (e[DEC] == BOT) r[DEC] = apply(s[DEC], BOT);
+						if (mainframe && t < 0x3000 && (f & 0xffff) >= 0x3000 && (fixed == null || fixed.contains(t))) {
+							if (r[DEC] != x0(x)) otherMode.add(t);
+							r[DEC] = BOT;
+						}
+						if (x != null && merge(x, r)) c[0] = true;
 					});
 				}
 				ch = c[0];
 			}
+			}
+			otherMode.removeIf(t -> entryState.get(t)[DEC] < 0);
 			// routines entered with Q selected
 			boolean again = false;
 			for (int f : exits.keySet()) {
@@ -501,7 +521,8 @@ public class HP41SetupROM extends GhidraScript {
 		int[] unknown = fill(TOP);
 		unknown[DEC] = unknown[SEL] = 0;
 		for (int f : exits.keySet()) {
-			int[] e = entryState.get(f)[DEC] == BOT ? unknown : entryState.get(f);
+			int[] e = entryState.get(f)[P] == BOT ? unknown : entryState.get(f);
+			if (e[DEC] == BOT) { e = e.clone(); e[DEC] = 0; }
 			for (Map.Entry<Integer, int[]> m : flow(f, fill(BOT), null).entrySet()) {
 				int[] s = resolve(m.getValue(), e), o = state.get(m.getKey());
 				if (o == null) state.put(m.getKey(), s);
@@ -555,6 +576,461 @@ public class HP41SetupROM extends GhidraScript {
 			a += i.n;
 		}
 		return false;
+	}
+
+	// ------------------------------------------------------------------ what each routine takes in
+
+	/**
+	 * Follows every digit of the registers from the start of a routine to the places where it is used.  A digit
+	 * that is used before the routine sets it is an input, and the kind of use tells what it is.
+	 */
+	class Inputs {
+		// slots: 14 digits each of A B C M N, two of G, then the pointers, the data address and the status bits
+		static final int A = 0, B = 14, C = 28, M = 42, N = 56, G = 70, PT = 72, QT = 73, DA = 74, S0 = 75, SLOTS = 89;
+		// kinds of use
+		static final int NUM = 1, BIN = 2, ROMADR = 4, DATADR = 8, TEST = 16, STORE = 32, STACK = 64, CHAR = 128, LCD = 256, FLAG = 512, OTHER = 1024, WEAK = 2048, CARRY = 4096, MADE = 8192;
+		// CARRY: only a carry from below gets here; MADE: an address made from the input by arithmetic
+
+		/** for each slot the inputs it may hold: unchanged (e0, e1) or worked on (d0, d1) */
+		class V {
+			long[] e0 = new long[SLOTS], e1 = new long[SLOTS], d0 = new long[SLOTS], d1 = new long[SLOTS];
+			V copy() { V v = new V(); v.e0 = e0.clone(); v.e1 = e1.clone(); v.d0 = d0.clone(); v.d1 = d1.clone(); return v; }
+			void clear(int k) { e0[k] = e1[k] = d0[k] = d1[k] = 0; }
+			void clear(int from, int n) { for (int k = from; k < from + n; k++) clear(k); }
+			void set(int k, V v, int j) { e0[k] = v.e0[j]; e1[k] = v.e1[j]; d0[k] = v.d0[j]; d1[k] = v.d1[j]; }
+			boolean join(int k, V v, int j) {
+				long a = e0[k] | v.e0[j], b = e1[k] | v.e1[j], c = d0[k] | v.d0[j], d = d1[k] | v.d1[j];
+				boolean ch = a != e0[k] || b != e1[k] || c != d0[k] || d != d1[k];
+				e0[k] = a; e1[k] = b; d0[k] = c; d1[k] = d;
+				return ch;
+			}
+			boolean join(V v) { boolean ch = false; for (int k = 0; k < SLOTS; k++) ch |= join(k, v, k); return ch; }
+			/** slot k becomes something computed from what it held and from slot j of v (j < 0: nothing else) */
+			void derive(int k, V v, int j) {
+				d0[k] |= e0[k]; d1[k] |= e1[k]; e0[k] = e1[k] = 0;
+				if (j >= 0) { d0[k] |= v.e0[j] | v.d0[j]; d1[k] |= v.e1[j] | v.d1[j]; }
+			}
+		}
+
+		V entry() {
+			V v = new V();
+			for (int k = 0; k < SLOTS; k++) if (k < 64) v.e0[k] = 1L << k; else v.e1[k] = 1L << k - 64;
+			return v;
+		}
+
+		/** the operating system's main loop and the error exit: they start again from memory, no register is an input */
+		final int[] LOOP = { 0x0000, 0x0002, 0x00C2, 0x00C6, 0x00C7, 0x00F0, 0x00F1, 0x0106, 0x0108, 0x011B, 0x011D, 0x0180, 0x0184, 0x018C, 0x01A6, 0x0232, ERROR };
+
+		class Sum { int[] use = new int[SLOTS]; V out; boolean pKnown; int pValue = -1; }
+		Map<Integer, Sum> sum = new HashMap<>();
+		boolean changed;
+
+		/** slot k is used in a way that depends on its value; worked: also when it is the result of arithmetic on an input */
+		void use(Sum f, V v, int k, int kind, boolean worked) {
+			mark(f, v.e0[k], 0, kind);
+			mark(f, v.e1[k], 64, kind);
+			if (!worked) return;
+			if ((kind & (ROMADR | DATADR)) != 0) kind = kind & ~(ROMADR | DATADR) | MADE;
+			mark(f, v.d0[k], 0, kind);
+			mark(f, v.d1[k], 64, kind);
+		}
+
+		void mark(Sum f, long bits, int base, int kind) {
+			for (; bits != 0; bits &= bits - 1) {
+				int k = base + Long.numberOfTrailingZeros(bits);
+				if ((f.use[k] | kind) != f.use[k]) { f.use[k] |= kind; changed = true; }
+			}
+		}
+
+		void uses(Sum f, V v, int from, int n, int kind, boolean worked) { for (int k = from; k < from + n; k++) use(f, v, k, kind, worked); }
+
+		void step(Ins i, V v, Sum f) {
+			int w = i.w, x = w >> 6;
+			if (i.perif) {
+				if ((w & 0x3f) == 0x3a || (w & 0x3f) == 0x3b) v.clear(C, 14);
+				if (w == 7) uses(f, v, C, 14, OTHER, false);
+				return;
+			}
+			int[] s = state.get(i.a);
+			if (s == null) s = fill(TOP);
+			int ptSlot = s[SEL] == 1 ? QT : PT, pt = ptr(s);
+			if ((w & 3) == 2) { field(w, v, f, s, pt, ptSlot); if (i.fold) field(i.w2, v, f, s, pt, ptSlot); return; }
+			if ((w & 3) != 0) return;
+			int l = w >> 2 & 15, d = DIGIT[x];
+			V o = v.copy();
+			switch (w) {
+				case 0x130: v.clear(C, 3); return;
+				case 0x158: for (int k = 0; k < 14; k++) v.set(M + k, o, C + k); return;
+				case 0x198: for (int k = 0; k < 14; k++) v.set(C + k, o, M + k); return;
+				case 0x1d8: for (int k = 0; k < 14; k++) { v.set(C + k, o, M + k); v.set(M + k, o, C + k); } return;
+				case 0x070: for (int k = 0; k < 14; k++) v.set(N + k, o, C + k); return;
+				case 0x0b0: for (int k = 0; k < 14; k++) v.set(C + k, o, N + k); return;
+				case 0x0f0: for (int k = 0; k < 14; k++) { v.set(C + k, o, N + k); v.set(N + k, o, C + k); } return;
+				case 0x1a0: v.clear(A, 42); return;
+				case 0x370: case 0x3b0: uses(f, v, C, 14, OTHER, false); uses(f, v, A, 14, OTHER, false); for (int k = 0; k < 14; k++) v.derive(C + k, o, A + k); return;
+				case 0x358: statusFromC(v, o); return;
+				case 0x398: cFromStatus(v, o); return;
+				case 0x3d8: statusFromC(v, o); cFromStatus(v, o); return;
+				case 0x3c4: v.clear(S0, 8); return;
+				case 0x258: uses(f, v, S0, 8, OTHER, true); return;
+				case 0x2d8: uses(f, v, S0, 8, OTHER, true); v.clear(S0, 8); return;
+				case 0x298: v.clear(S0, 8); return;
+				case 0x220: v.clear(C + 3, 2); return;
+				case 0x1b0: v.clear(C + 3, 4); return;
+				case 0x170: uses(f, v, C + 3, 4, ROMADR, true); return;
+				case 0x1e0: uses(f, v, C + 3, 4, ROMADR, true); return;
+				case 0x330: uses(f, v, C + 3, 4, ROMADR, true); v.clear(C, 3); return;
+				case 0x270: uses(f, v, C, 3, DATADR, true); v.clear(DA); return;
+				case 0x3f0: uses(f, v, C, 2, OTHER, true); return;
+				case 0x2f0: case 0x038: {
+					if (s[DADD] < 0) use(f, v, DA, DATADR, true);
+					if (w == 0x038) v.clear(C, 14); else uses(f, v, C, 14, s[DADD] >= 0 && s[DADD] < 5 ? STACK : STORE, false);
+					return;
+				}
+				case 0x3d4: case 0x3dc: v.derive(ptSlot, v, -1); return;
+				case 0x120: use(f, v, PT, TEST, true); use(f, v, QT, TEST, true); return;
+			}
+			if (l == 4) {
+				if (pt >= 0) v.clear(C + pt); else use(f, v, ptSlot, OTHER, true);
+				v.derive(ptSlot, v, -1);
+			}
+			else if (l == 7) v.clear(ptSlot);
+			else if (l == 5) { if (pt < 0) use(f, v, ptSlot, TEST, true); }
+			else if ((l == 1 || l == 2) && d >= 0) v.clear(S0 + d);
+			else if (l == 3 && d >= 0) use(f, v, S0 + d, FLAG, false);
+			else if (l == 15 && d > 0) for (int k = 0; k < 14; k++) v.set(C + k, o, C + (k + d) % 14);
+			else if (l == 0 && w >= 0x200) uses(f, v, C, 2, CHAR, true);
+			else if (l == 10 || l == 14) {
+				boolean peripheral = s[PF] >= 0xf0 && (s[DADD] < 0 || (s[DADD] & 0x3f0) == 0x010);
+				if (!peripheral && s[DADD] < 0) use(f, v, DA, DATADR, true);
+				if (l == 14) v.clear(C, 14);
+				else if (peripheral) uses(f, v, C, x >= 7 && s[PF] == 0xfd ? 3 : 14, x >= 7 && s[PF] == 0xfd ? LCD : STORE, true);
+				else uses(f, v, C, 14, s[DADD] >= 0 && (s[DADD] & 0x3f0) == 0 && x < 5 ? STACK : STORE, false);
+			}
+			else if (w == 0x058 || w == 0x098 || w == 0x0d8) {
+				int lo = pt == 13 ? 0 : pt, hi = pt == 13 ? 13 : pt + 1;
+				if (pt < 0) {
+					use(f, v, ptSlot, OTHER, true);
+					if (w != 0x058) uses(f, v, G, 2, CHAR, true);
+					if (w != 0x098) { uses(f, v, C, 14, CHAR | WEAK, true); v.clear(G, 2); }
+					return;
+				}
+				if (w != 0x098) { uses(f, v, C + lo, 1, CHAR, false); uses(f, v, C + hi, 1, CHAR, false); v.set(G, o, C + lo); v.set(G + 1, o, C + hi); }
+				if (w != 0x058) { v.set(C + lo, o, G); v.set(C + hi, o, G + 1); }
+			}
+		}
+
+		void statusFromC(V v, V o) { for (int k = 0; k < 8; k++) v.set(S0 + k, o, C + k / 4); }
+		void cFromStatus(V v, V o) { for (int k = 0; k < 2; k++) { v.set(C + k, o, S0 + 4 * k); for (int j = 1; j < 4; j++) v.join(C + k, o, S0 + 4 * k + j); } }
+
+		void field(int w, V v, Sum f, int[] s, int pt, int ptSlot) {
+			int op = w >> 5, fl = w >> 2 & 7, lo = 0, hi = 13;
+			boolean weak = false;
+			if (pt < 0 && (fl == 0 || fl == 2) && s[DEC] != 1) {	// unknown pointer in address arithmetic: HP's convention is 3
+				use(f, v, ptSlot, OTHER, true);
+				pt = 3;
+			}
+			switch (fl) {
+				case 0: if (pt >= 0) lo = hi = pt; else weak = true; break;
+				case 1: hi = 2; break;
+				case 2: if (pt >= 0) hi = pt; else weak = true; break;
+				case 4: if (s[P] >= 0 && s[Q] >= 0) { lo = s[P]; hi = s[Q] < lo ? 13 : s[Q]; } else weak = true; break;
+				case 5: lo = hi = 2; break;
+				case 6: lo = 3; hi = 12; break;
+				case 7: lo = 13; break;
+			}
+			if (weak) { if (fl == 4) { use(f, v, PT, OTHER, true); use(f, v, QT, OTHER, true); } else use(f, v, ptSlot, OTHER, true); }
+			int wk = weak ? WEAK : 0, ar = (s[DEC] != 0 ? NUM : BIN) | wk;
+			V o = v.copy();
+			if (op <= 2) { if (!weak) v.clear(op * 14 + lo, hi - lo + 1); return; }
+			if (op <= 8) {
+				int d = op == 3 || op == 8 ? A : op == 4 || op == 7 ? B : op == 5 ? A : C, e = op == 3 ? B : op == 4 ? A : op == 5 || op == 7 || op == 8 ? C : B;
+				boolean both = op == 3 || op == 5 || op == 7;
+				for (int k = lo; k <= hi; k++) {
+					if (weak) { v.join(d + k, o, e + k); if (both) v.join(e + k, o, d + k); }
+					else { v.set(d + k, o, e + k); if (both) v.set(e + k, o, d + k); }
+				}
+				return;
+			}
+			if (op <= 21) {
+				int d = op <= 14 ? A : C, x = op <= 14 || op == 16 || op == 18 ? A : op == 20 || op == 21 ? -1 : C;
+				int y = op == 9 || op == 12 ? B : op == 10 || op == 14 || op == 15 || op == 16 || op == 18 || op >= 20 ? C : -1;
+				for (int k = lo; k <= hi; k++) {
+					if (x >= 0) use(f, v, x + k, y < 0 && s[DEC] != 1 && k > lo + 3 ? CARRY : ar, false);
+					if (y >= 0) use(f, v, y + k, ar, false);
+				}
+				for (int k = lo; k <= hi; k++) { if (x != d && !weak) v.clear(d + k); if (x >= 0) v.derive(d + k, o, x + k); if (y >= 0) v.derive(d + k, o, y + k); }
+				return;
+			}
+			if (op <= 27) {
+				int x = op == 22 ? B : op == 23 ? C : A, y = op == 24 || op == 27 ? C : op == 25 ? B : -1;
+				for (int k = lo; k <= hi; k++) { use(f, v, x + k, TEST | wk, false); if (y >= 0) use(f, v, y + k, TEST | wk, false); }
+				return;
+			}
+			int r = op == 28 || op == 31 ? A : op == 29 ? B : C;
+			if (weak) { for (int k = lo; k <= hi; k++) for (int j = Math.max(lo, k - 1); j <= Math.min(hi, k + 1); j++) v.join(r + k, o, r + j); return; }
+			for (int k = lo; k <= hi; k++) { int j = op == 31 ? k - 1 : k + 1; if (j < lo || j > hi) v.clear(r + k); else v.set(r + k, o, r + j); }
+		}
+
+		/** applies a call: what the callee uses, then what it leaves.  Returns null when it does not come back */
+		V call(int t, V v, Sum f) {
+			if (mainframe && in(LOOP, t)) return null;
+			Sum c = sum.get(t);
+			if (c == null) {			// not loaded: nothing is known about it
+				V r = new V();
+				return r;
+			}
+			for (int k = 0; k < SLOTS; k++) if (c.use[k] != 0) { boolean w = (c.use[k] & (ROMADR | DATADR | MADE | CHAR | LCD)) != 0; use(f, v, k, c.use[k], w || k >= G); }
+			if (c.out == null) return null;
+			V r = new V();
+			for (int k = 0; k < SLOTS; k++) {
+				for (int b = 0; b < 2; b++) {
+					for (long m = b == 0 ? c.out.e0[k] : c.out.e1[k]; m != 0; m &= m - 1) r.join(k, v, 64 * b + Long.numberOfTrailingZeros(m));
+					for (long m = b == 0 ? c.out.d0[k] : c.out.d1[k]; m != 0; m &= m - 1) { V t2 = new V(); t2.derive(0, v, 64 * b + Long.numberOfTrailingZeros(m)); r.join(k, t2, 0); }
+				}
+			}
+			return r;
+		}
+
+		void routine(int fn, Sum f) {
+			Map<Integer, V> st = new HashMap<>();
+			ArrayDeque<Integer> q = new ArrayDeque<>();
+			st.put(fn, entry());
+			q.add(fn);
+			while (!q.isEmpty()) {
+				int a = q.poll();
+				Ins i = code.get(a);
+				if (i == null) continue;
+				V v = st.get(a).copy();
+				int next = i.stop >= 0 ? i.stop : a + i.n;
+				step(i, v, f);
+				if (i.kind == R || i.kind == RC) leave(f, v);
+				int[] table = i.kind == X ? tableAt.get(a) : null;
+				if (table != null) for (int k = 1; k < table.length; k++) tail(table[k], v, f);
+				if (i.kind == J || i.kind == CJ) { if (entries.contains(i.tgt) && i.tgt != fn || !code.containsKey(i.tgt)) tail(i.tgt, v, f); else go(st, q, i.tgt, v); }
+				if (i.kind == HP41SetupROM.C || i.kind == CC) {
+					V r = call(i.tgt, v, f);
+					if (i.kind == CC) go(st, q, next, v);
+					if (r != null && kind(i.tgt) > K_ERROR) { go(st, q, next, r); if (i.skp > 0) go(st, q, next + i.skp, r); }
+					continue;
+				}
+				if (i.kind != J && i.kind != R && i.kind != X) { if (entries.contains(next) && next != fn) tail(next, v, f); else go(st, q, next, v); }
+			}
+		}
+
+		void leave(Sum f, V v) { if (f.out == null) { f.out = v.copy(); changed = true; } else if (f.out.join(v)) changed = true; }
+
+		void tail(int t, V v, Sum f) { V r = call(t, v, f); if (r != null && !noReturn.contains(t)) leave(f, r); }
+
+		void go(Map<Integer, V> st, ArrayDeque<Integer> q, int a, V v) {
+			if (!code.containsKey(a)) return;
+			V o = st.get(a);
+			if (o == null) { st.put(a, v.copy()); q.add(a); }
+			else if (o.join(v)) q.add(a);
+		}
+
+		void run() throws Exception {
+			for (int f : exits.keySet()) sum.put(f, new Sum());
+			do {
+				monitor.checkCancelled();
+				changed = false;
+				for (int f : sum.keySet()) routine(f, sum.get(f));
+			} while (changed);
+		}
+
+		// ---------------------------------------------------------------- types and signatures
+
+		Map<String, DataType> type = new HashMap<>();
+
+		/** the data types, in the category HP41 */
+		void types() {
+			DataTypeManager m = currentProgram.getDataTypeManager();
+			Object[][] t = { { UnsignedLongLongDataType.dataType, "hpnum", "hpsignexp", "hpmantissa", "hpval", "hpreg", "memaddr", "alpha7", "hpflags" },
+				{ UnsignedShortDataType.dataType, "regaddr", "bin12", "hpbyte" }, { ByteDataType.dataType, "lcdchar", "ptrdigit" } };
+			CategoryPath c = new CategoryPath("/HP41");
+			for (Object[] g : t) for (int k = 1; k < g.length; k++)
+				type.put((String) g[k], m.addDataType(new TypedefDataType(c, (String) g[k], (DataType) g[0], m), DataTypeConflictHandler.REPLACE_HANDLER));
+			DataType w = m.addDataType(new TypedefDataType(c, "romword", UnsignedShortDataType.dataType, m), DataTypeConflictHandler.REPLACE_HANDLER);
+			type.put("romaddr", m.addDataType(new TypedefDataType(c, "romaddr", new PointerDataType(w, 2, m), m), DataTypeConflictHandler.REPLACE_HANDLER));
+		}
+
+		/** "12-3, 0" for a set of digits */
+		String digits(int set) {
+			StringBuilder b = new StringBuilder();
+			for (int k = 13; k >= 0; k--) {
+				if ((set >> k & 1) == 0) continue;
+				int e = k;
+				while (e > 0 && (set >> e - 1 & 1) != 0) e--;
+				b.append(b.length() > 0 ? ", " : "").append(k == e ? "" + k : k + "-" + e);
+				k = e;
+			}
+			return b.toString();
+		}
+
+		class In { String reg, type, note; }
+
+		int signatures, params, conflicts;
+		TreeMap<String, Integer> count = new TreeMap<>();
+		List<String> odd = new ArrayList<>();
+
+		/** the inputs of routine f that come in registers */
+		List<In> list(int f) {
+			List<In> l = new ArrayList<>();
+			if (mainframe && in(LOOP, f)) return l;
+			int[] u = sum.get(f).use;
+			for (int r = 0; r < 5; r++) {
+				char name = "ABCMN".charAt(r);
+				int set = 0, kinds = 0, clash = 0;
+				for (int hi = 13; hi >= 0; hi--) {			// one run of digits after the other
+					if ((u[14 * r + hi] & ~(WEAK | CARRY)) == 0) continue;
+					int lo = hi, k = 0, m = 0;
+					while (lo >= 0 && (u[14 * r + lo] & ~(WEAK | CARRY)) != 0) { k |= u[14 * r + lo]; m |= 1 << lo; lo--; }
+					lo++;
+					// the top end of a register that is only carried along in a sum or a store is not an input
+					boolean carried = lo > 0 && hi - lo < 11 && (k & ~(STORE | STACK | OTHER | WEAK | CARRY)) == 0;
+					if (!carried) { set |= m; kinds |= k; }
+					hi = lo;
+				}
+				if (set == 0) continue;
+				for (int d = 0; d < 14; d++) if ((u[14 * r + d] & NUM) != 0 && (u[14 * r + d] & (ROMADR | DATADR)) != 0) clash |= 1 << d;
+				In in = new In();
+				in.reg = "" + name;
+				boolean low = (set & ~7) == 0;
+				if ((set & ~3) == 0) in.type = "hpbyte";
+				else if (low) in.type = (kinds & (DATADR | MADE)) != 0 ? "regaddr" : "bin12";
+				else if ((set & ~0x78) == 0 && (kinds & (ROMADR | MADE)) != 0 && r < 3) in.type = "romaddr";
+				else if ((set & 0xf) == 0xf && (set & 0xf0) == 0 && (kinds & NUM) == 0) in.type = "memaddr";
+				else {
+					int man = 0;
+					for (int d = 3; d < 13; d++) man |= u[14 * r + d];
+					if ((set & ~0x2007) == 0 && (set & 0x2000) != 0 && (kinds & NUM) != 0) in.type = "hpsignexp";
+					else if ((set & ~0x1ff8) == 0 && (man & NUM) != 0) in.type = "hpmantissa";
+					else in.type = (man & NUM) != 0 || (set & 0x1ff8) == 0x1ff8 && (kinds & NUM) != 0 ? "hpnum" : (man & STACK) != 0 ? "hpval" : "hpreg";
+				}
+				if (low) in.reg += "_x";
+				else if (in.type.equals("romaddr")) in.reg += "_adr";
+				in.note = "digits " + digits(set) + ": " + words(kinds);
+				if ((clash & 0x1ff8) != 0) { conflicts++; odd.add(at(f) + " " + label.getOrDefault(f, "") + ": digits " + digits(clash) + " of " + name + " are used as a number and as an address"); in.note += "; used as a number and as an address"; }
+				l.add(in);
+			}
+			if (u[G] != 0 || u[G + 1] != 0) l.add(simple("G", "lcdchar", words(u[G] | u[G + 1])));
+			int[] e = entryState.get(f);
+			if (u[PT] != 0 && e[P] < 0) l.add(simple("P", "ptrdigit", "pointer"));
+			if (u[QT] != 0 && e[HP41SetupROM.Q] < 0) l.add(simple("Q", "ptrdigit", "pointer"));
+			return l;
+		}
+
+		In simple(String r, String t, String n) { In i = new In(); i.reg = r; i.type = t; i.note = n; return i; }
+
+		String words(int k) {
+			String[] n = { "decimal arithmetic", "binary arithmetic", "ROM address", "data address", "tested", "stored", "stored in the stack", "character", "display", "status", "other" };
+			StringBuilder b = new StringBuilder();
+			if ((k & MADE) != 0 && (k & (ROMADR | DATADR)) == 0) b.append("address");
+			for (int i = 0; i < n.length; i++) if ((k >> i & 1) != 0) b.append(b.length() > 0 ? ", " : "").append(n[i]);
+			return b.toString();
+		}
+
+		/** what is not in the signature: status bits, a pointer that every caller sets alike, the chip */
+		String others(int f) {
+			if (mainframe && in(LOOP, f)) return "";
+			int[] u = sum.get(f).use, e = entryState.get(f);
+			StringBuilder b = new StringBuilder();
+			for (int k = 0; k < 14; k++) if ((u[S0 + k] & (FLAG | TEST | OTHER)) != 0) b.append(b.length() > 0 ? ", " : "status ").append("S" + k);
+			if (u[PT] != 0 && e[P] >= 0) b.append(b.length() > 0 ? "; " : "").append("P = " + e[P]);
+			if (u[QT] != 0 && e[HP41SetupROM.Q] >= 0) b.append(b.length() > 0 ? "; " : "").append("Q = " + e[HP41SetupROM.Q]);
+			if (u[DA] != 0) b.append(b.length() > 0 ? "; " : "").append(e[HP41SetupROM.DADD] >= 0 && (e[HP41SetupROM.DADD] & 0x3f0) == 0 ? "chip 0 selected" : "the selected data address");
+			return b.toString();
+		}
+
+		void sign(Function fn, List<In> l) throws Exception {
+			List<ParameterImpl> ps = new ArrayList<>();
+			for (In i : l) {
+				ParameterImpl q = new ParameterImpl(i.reg, type.get(i.type), reg(i.reg), currentProgram);
+				q.setComment(i.note);
+				ps.add(q);
+			}
+			fn.updateFunction("__nut", new ReturnParameterImpl(VoidDataType.dataType, currentProgram), ps, Function.FunctionUpdateType.CUSTOM_STORAGE, true, SourceType.ANALYSIS);
+		}
+
+		/** the instructions that the decompiler sees for routine f, which runs on into the next routine if the code does */
+		Set<Integer> reach(int f) {
+			ArrayDeque<Integer> q = new ArrayDeque<>(List.of(f));
+			Set<Integer> seen = new TreeSet<>();
+			while (!q.isEmpty()) {
+				int a = q.poll();
+				Ins i = code.get(a);
+				if (i == null || !seen.add(a)) continue;
+				if ((i.kind == J || i.kind == CJ) && (i.tgt == f || !entries.contains(i.tgt))) q.add(i.tgt);
+				if (i.kind != J && i.kind != R && i.kind != X) { q.add(i.stop >= 0 ? i.stop : a + i.n); if (i.skp > 0) q.add(a + i.n + i.skp); }
+			}
+			return seen;
+		}
+
+		Map<Integer, List<In>> signed = new TreeMap<>();
+
+		void sign(Function fn, int f) throws Exception {
+			if (!sum.containsKey(f)) return;
+			List<In> l = list(f);
+			sign(fn, l);
+			signed.put(f, l);
+		}
+
+		/** the decompiler cannot digest a few combinations: leave out the input that upsets it, and say so */
+		void check() throws Exception {
+			DecompInterface d = new DecompInterface();
+			Set<Integer> sites = new HashSet<>();
+			try {
+				d.openProgram(currentProgram);
+				for (Map.Entry<Integer, List<In>> m : new ArrayList<>(signed.entrySet())) {
+					monitor.checkCancelled();
+					Function fn = currentProgram.getFunctionManager().getFunctionAt(at(m.getKey()));
+					List<In> l = m.getValue();
+					if (fn == null) continue;
+					if (!d.decompileFunction(fn, 30, monitor).decompileCompleted()) {
+						String what = null;
+						// one call at a time without its arguments, then one input at a time
+						for (int a : reach(m.getKey())) {
+							Ins c = code.get(a);
+							if (what != null) break;
+							if (c.tgt < 0 || c.kind == N || !signed.containsKey(c.tgt) || signed.get(c.tgt).isEmpty()) continue;
+							HighFunctionDBUtil.writeOverride(fn, at(a), new FunctionDefinitionDataType("noargs"));
+							d.flushCache();
+							if (d.decompileFunction(fn, 30, monitor).decompileCompleted()) {
+								what = "the arguments of the call at " + at(a) + " are not shown";
+								Function g = currentProgram.getFunctionManager().getFunctionAt(at(c.tgt));
+								if (!sites.add(a) && g != null) {	// an override holds for one routine only, and a second one runs through here
+									StringBuilder b = new StringBuilder();
+									for (In x : signed.get(c.tgt)) b.append(b.length() > 0 ? ", " : "").append(x.type + " " + x.reg);
+									sign(g, new ArrayList<>());
+									signed.put(c.tgt, new ArrayList<>());
+									CodeUnit u = currentProgram.getListing().getCodeUnitAt(at(c.tgt));
+									String o = u.getComment(CommentType.PLATE);
+									u.setComment(CommentType.PLATE, (o == null ? "" : o + "\n") + "inputs: " + b + " (not in the signature, because the decompiler fails on a caller with it)");
+								}
+							}
+							else for (Symbol y : currentProgram.getSymbolTable().getSymbols(at(a))) if (y.getName().startsWith("prt")) y.delete();
+						}
+						for (int k = 0; k < l.size() && what == null; k++) {
+							List<In> t = new ArrayList<>(l);
+							In gone = t.remove(k);
+							sign(fn, t);
+							d.flushCache();
+							if (d.decompileFunction(fn, 30, monitor).decompileCompleted()) { signed.put(m.getKey(), t); what = "input " + gone.type + " " + gone.reg + " is not in the signature"; }
+						}
+						if (what == null) { sign(fn, l); what = "does not decompile"; }
+						CodeUnit u = currentProgram.getListing().getCodeUnitAt(at(m.getKey()));
+						String c = u.getComment(CommentType.PLATE);
+						u.setComment(CommentType.PLATE, (c == null ? "" : c + "\n") + what + ", because the decompiler fails with it");
+						odd.add(at(m.getKey()) + " " + fn.getName() + ": " + what);
+					}
+				}
+				for (List<In> l : signed.values()) {
+					if (!l.isEmpty()) signatures++;
+					for (In i : l) { params++; count.merge(i.type, 1, Integer::sum); }
+				}
+			}
+			finally { d.dispose(); }
+		}
 	}
 
 	// ------------------------------------------------------------------ characters and names
@@ -803,6 +1279,8 @@ public class HP41SetupROM extends GhidraScript {
 		int skipped = 0, seeds = 0;
 		int[] unknown = fill(TOP);
 		unknown[DEC] = unknown[SEL] = 0;
+		int[] fromLabel = unknown.clone();		// nobody is known to call it: says nothing about the adder mode
+		fromLabel[DEC] = BOT;
 		if (mainframe) for (int[] t : TABLES) for (int k = 1; k < t.length; k++) trace(List.of(t[k]), true);
 		if (mainframe && word(0x0FFE) == 0x00E) {
 			Set<Integer> used = new HashSet<>(roots.keySet());
@@ -813,7 +1291,7 @@ public class HP41SetupROM extends GhidraScript {
 		}
 		for (int a : new ArrayList<>(label.keySet())) {
 			if (word(a) < 0 || noCode.contains(a) || code.containsKey(a) || isData.contains(a) || inline.containsKey(a) || (a & 0xfff) >= 0xffe) continue;
-			if (trace(List.of(a), true)) { roots.put(a, unknown.clone()); seeds++; }
+			if (trace(List.of(a), true)) { roots.put(a, fromLabel.clone()); seeds++; }
 			else skipped++;
 		}
 		// a page without a function table (a second bank): start from its port-dependent calls, which are hard to mistake
@@ -822,7 +1300,7 @@ public class HP41SetupROM extends GhidraScript {
 			if (code.containsKey(a) || inline.containsKey(a)) continue;
 			Ins i = decode(a, false, false);
 			if (i.n != 3 || i.tgt >>> 12 != p) continue;
-			for (int t : new int[] { i.tgt, a }) if (!code.containsKey(t) && trace(List.of(t), true)) { roots.put(t, unknown.clone()); guessed++; }
+			for (int t : new int[] { i.tgt, a }) if (!code.containsKey(t) && trace(List.of(t), true)) { roots.put(t, fromLabel.clone()); guessed++; }
 		}
 		if (guessed > 0) println(guessed + " starting points in pages without a function table were found from the calls in them");
 		Set<Integer> targets = new HashSet<>(label.keySet());
@@ -841,6 +1319,14 @@ public class HP41SetupROM extends GhidraScript {
 		for (int[] t : tableAt.values()) for (int k = 1; k < t.length; k++) if (code.containsKey(t[k])) entries.add(t[k]);
 		Map<Integer, Integer> owner = partition();
 		analyze(roots);
+
+		inputs = new Inputs();
+		inputs.run();
+		for (int f : otherMode) plate.merge(f, "a module calls this in the other adder mode", (x, y) -> x + "\n" + y);
+		for (int f : inputs.sum.keySet()) {
+			String o = inputs.others(f);
+			if (!o.isEmpty()) plate.merge(f, "also reads: " + o, (x, y) -> x + "\n" + y);
+		}
 
 		apply(owner, plate, names, arrays, eol, dataRef, user);
 		report(own, seeds, skipped);
@@ -1002,6 +1488,7 @@ public class HP41SetupROM extends GhidraScript {
 		}
 		for (Symbol s : st.getSymbols(all, SymbolType.LABEL, true)) if (s.getSource() != SourceType.DEFAULT) s.delete();
 
+		inputs.types();
 		registers(st);
 
 		// what is known at each instruction goes into the disassembly context
@@ -1121,7 +1608,7 @@ public class HP41SetupROM extends GhidraScript {
 			if (f != null) fm.removeFunction(at(a));
 			Symbol s = st.getPrimarySymbol(at(a));
 			String name = s == null || s.getSource() == SourceType.DEFAULT ? null : s.getName();
-			try { fm.createFunction(name, at(a), b, SourceType.IMPORTED); functions++; }
+			try { inputs.sign(fm.createFunction(name, at(a), b, SourceType.IMPORTED), a); functions++; }
 			catch (ghidra.program.database.function.OverlappingFunctionException e) { notes.add(at(a) + ": code overlaps another function, not made a function"); }
 		}
 		Function er = mainframe ? fm.getFunctionAt(at(ERROR)) : null;
@@ -1142,6 +1629,9 @@ public class HP41SetupROM extends GhidraScript {
 			if (u != null) { String o = u.getComment(CommentType.EOL); u.setComment(CommentType.EOL, o == null || o.equals(c.getValue()) ? c.getValue() : o + "; " + c.getValue()); }
 		}
 
+		monitor.setMessage("Checking signatures");
+		inputs.check();
+
 		// analyzers that guess would undo the special calls
 		Options o = currentProgram.getOptions(Program.ANALYSIS_PROPERTIES);
 		for (String n : new String[] { "Non-Returning Functions - Discovered", "Non-Returning Functions - Known", "Shared Return Calls", "Create Address Tables", "Function Start Search",
@@ -1149,6 +1639,7 @@ public class HP41SetupROM extends GhidraScript {
 			if (o.contains(n)) o.setBoolean(n, false);
 	}
 
+	Inputs inputs;
 	Map<Integer, AddressSet> bodyOf = new HashMap<>();
 	int[] stat = new int[8];
 	int functions, tails, userSteps, inside;
@@ -1195,7 +1686,9 @@ public class HP41SetupROM extends GhidraScript {
 		Listing lst = currentProgram.getListing();
 		for (int k = 0; k < 16; k++) {
 			Address a = z.add(8 * k);
-			if (lst.getDefinedDataAt(a) == null) lst.createData(a, Undefined8DataType.dataType);
+			DataType t = inputs.type.get(k < 5 ? "hpval" : k < 9 ? "alpha7" : k == 14 ? "hpflags" : "hpreg");
+			Data d = lst.getDefinedDataAt(a);
+			if (d == null || d.getDataType() instanceof Undefined8DataType) { lst.clearCodeUnits(a, a.add(7), false); lst.createData(a, t); }
 			if (st.getPrimarySymbol(a) == null || st.getPrimarySymbol(a).getSource() == SourceType.DEFAULT) st.createLabel(a, STATUS[k], SourceType.IMPORTED);
 			lst.getCodeUnitAt(a).setComment(CommentType.EOL, STATUSNOTE[k]);
 		}
@@ -1208,6 +1701,8 @@ public class HP41SetupROM extends GhidraScript {
 		int named = 0;
 		for (int a : entries) if (label.containsKey(a)) named++;
 		println(String.format("Functions with a documented name: %d of %d. Labels not used: %d. User program steps: %d", named, entries.size(), skipped + inside, userSteps));
+		println(String.format("Inputs: %d in %d functions, by type %s. Contradictory uses: %d", inputs.params, inputs.signatures, inputs.count, inputs.conflicts));
+		for (int k = 0; k < Math.min(inputs.odd.size(), 10); k++) println("  " + inputs.odd.get(k));
 		if (stat[6] > 0) println(stat[6] + " instructions differ from the analysis");
 		for (int k = 0; k < Math.min(notes.size(), 20); k++) println("Note: " + notes.get(k));
 		if (notes.size() > 20) println("... " + (notes.size() - 20) + " more notes");
