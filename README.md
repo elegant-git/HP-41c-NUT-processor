@@ -106,10 +106,11 @@ Ghidra settings folder to prevent that.
    **default**. Leave the base address at 0.
 3. Open it in the CodeBrowser and answer **No** to "analyze now?".
 4. **Window > Script Manager**, category **HP41**, run **HP41SetupROM.java**. It adds the files for pages 1 and 2
-   by itself, names the memory blocks `ROM0`, `ROM1` and `ROM2`, and takes about 20 seconds.
+   by itself, names the pages `ROM0`, `ROM1` and `ROM2`, and takes about 20 seconds. Until then page 0 is called `rom`.
 5. Press **G** and go to a name (`X<>Y`, `R^SUB`, `NFRPU`) or an address (`14ED`).
 
-Addresses are the real Nut addresses, counted in words. Auto-analysis is not needed, and does no harm.
+Addresses are the real Nut addresses, counted in words. The `rom:` in front of them is the address space, as opposed
+to `regs:` for the data registers, and is the same for every page. Auto-analysis is not needed, and does no harm.
 
 **File format:** 16-bit words, high byte first, 8192 bytes for a 4K page. The setup checks the checksum of
 every page and tells you when it is wrong. `HP41AddModule.java` also reads files with the bytes swapped, and

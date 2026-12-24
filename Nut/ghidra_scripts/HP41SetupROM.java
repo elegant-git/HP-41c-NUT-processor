@@ -1417,6 +1417,15 @@ public class HP41SetupROM extends GhidraScript {
 			b.setName(n);
 			println("Named the imported block " + n);
 		}
+		// the Program Trees window has its own copy of the name, which does not follow the block
+		Listing listing = currentProgram.getListing();
+		for (String tree : listing.getTreeNames()) for (MemoryBlock b : currentProgram.getMemory().getBlocks()) {
+			if (b.getStart().getAddressSpace() != rom) continue;
+			ProgramFragment g = listing.getFragment(tree, b.getStart());
+			if (g == null || !g.getName().equalsIgnoreCase(rom.getName()) || listing.getFragment(tree, b.getName()) != null) continue;
+			g.setName(b.getName());
+			println("Named the folder in " + tree + " " + b.getName());
+		}
 	}
 
 	/** offers to load NUT1 and NUT2 from the folder NUT0 came from */
