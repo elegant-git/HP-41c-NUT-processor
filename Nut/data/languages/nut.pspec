@@ -16,7 +16,15 @@
       <set name="ptv" val="15" description="value of the active pointer, 15 = not known"/>
     </context_set>
   </context_data>
+  <default_symbols>
+    <symbol name="A" address="cpu:8"/>
+    <symbol name="B" address="cpu:10"/>
+    <symbol name="C" address="cpu:18"/>
+    <symbol name="M" address="cpu:20"/>
+    <symbol name="N" address="cpu:28"/>
+  </default_symbols>
   <default_memory_blocks>
     <memory_block name="REGS" start_address="regs:0" length="0x2000" initialized="false"/>
+    <memory_block name="CPU" start_address="cpu:8" length="0x28" initialized="false"/>
   </default_memory_blocks>
 </processor_spec>

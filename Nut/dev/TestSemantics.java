@@ -271,8 +271,13 @@ public class TestSemantics extends GhidraScript {
 		RegisterValue value() { return v; }
 	}
 
-	void put(String n, int[] d) { emu.writeRegister(n, enc(d)); }
-	long reg(String n) { return emu.readRegister(n).longValue(); }
+	/** A, B, C, M and N are in the space cpu, the rest are registers */
+	Address cpu(String n) {
+		int k = "ABCMN".indexOf(n);
+		return n.length() > 1 || k < 0 ? null : currentProgram.getAddressFactory().getAddressSpace("cpu").getAddressInThisSpaceOnly(8 * k + 8);
+	}
+	void put(String n, int[] d) { emu.writeMemoryValue(cpu(n), 8, val(d)); }
+	long reg(String n) { return cpu(n) == null ? emu.readRegister(n).longValue() : new BigInteger(1, emu.readMemory(cpu(n), 8)).longValue(); }
 
 	M random() {
 		M z = new M();

@@ -155,68 +155,68 @@ define pcodeop lcd_WRTEN;
 :"ENROM3" is perif=0 & hi6=0 & op=0x140 { enable_bank(3:1); }
 :"ENROM2" is perif=0 & hi6=0 & op=0x180 { enable_bank(2:1); }
 :"ENROM4" is perif=0 & hi6=0 & op=0x1c0 { enable_bank(4:1); }
-:"SRLDA" is perif=0 & hi6=0 & pfm=1 & op=0x028 { lcd_SRLDA(C); }
-:"FLLDA" is perif=0 & hi6=0 & pfm=1 & op=0x038 { C = lcd_FLLDA(); }
-:"WTIME" is perif=0 & hi6=0 & pfm=2 & op=0x028 { timer_WTIME(C); }
-:"RTIME" is perif=0 & hi6=0 & pfm=2 & op=0x038 { C = timer_RTIME(); }
+:"SRLDA" is perif=0 & hi6=0 & pfm=1 & op=0x028 { lcd_SRLDA($(C)); }
+:"FLLDA" is perif=0 & hi6=0 & pfm=1 & op=0x038 { $(C) = lcd_FLLDA(); }
+:"WTIME" is perif=0 & hi6=0 & pfm=2 & op=0x028 { timer_WTIME($(C)); }
+:"RTIME" is perif=0 & hi6=0 & pfm=2 & op=0x038 { $(C) = timer_RTIME(); }
 :"ENWRIT" is perif=0 & hi6=0 & pfm=3 & op=0x028 { card_ENWRIT(); }
-:"SRLDB" is perif=0 & hi6=0 & pfm=1 & op=0x068 { lcd_SRLDB(C); }
-:"FLLDB" is perif=0 & hi6=0 & pfm=1 & op=0x078 { C = lcd_FLLDB(); }
-:"WTIMEC" is perif=0 & hi6=0 & pfm=2 & op=0x068 { timer_WTIMEC(C); }
-:"RTIMEH" is perif=0 & hi6=0 & pfm=2 & op=0x078 { C = timer_RTIMEH(); }
+:"SRLDB" is perif=0 & hi6=0 & pfm=1 & op=0x068 { lcd_SRLDB($(C)); }
+:"FLLDB" is perif=0 & hi6=0 & pfm=1 & op=0x078 { $(C) = lcd_FLLDB(); }
+:"WTIMEC" is perif=0 & hi6=0 & pfm=2 & op=0x068 { timer_WTIMEC($(C)); }
+:"RTIMEH" is perif=0 & hi6=0 & pfm=2 & op=0x078 { $(C) = timer_RTIMEH(); }
 :"STWRIT" is perif=0 & hi6=0 & pfm=3 & op=0x068 { card_STWRIT(); }
-:"SRLDC" is perif=0 & hi6=0 & pfm=1 & op=0x0a8 { lcd_SRLDC(C); }
-:"FLLDC" is perif=0 & hi6=0 & pfm=1 & op=0x0b8 { C = lcd_FLLDC(); }
-:"WALM" is perif=0 & hi6=0 & pfm=2 & op=0x0a8 { timer_WALM(C); }
-:"RALM" is perif=0 & hi6=0 & pfm=2 & op=0x0b8 { C = timer_RALM(); }
+:"SRLDC" is perif=0 & hi6=0 & pfm=1 & op=0x0a8 { lcd_SRLDC($(C)); }
+:"FLLDC" is perif=0 & hi6=0 & pfm=1 & op=0x0b8 { $(C) = lcd_FLLDC(); }
+:"WALM" is perif=0 & hi6=0 & pfm=2 & op=0x0a8 { timer_WALM($(C)); }
+:"RALM" is perif=0 & hi6=0 & pfm=2 & op=0x0b8 { $(C) = timer_RALM(); }
 :"ENREAD" is perif=0 & hi6=0 & pfm=3 & op=0x0a8 { card_ENREAD(); }
-:"SRLDAB" is perif=0 & hi6=0 & pfm=1 & op=0x0e8 { lcd_SRLDAB(C); }
-:"FLLDAB" is perif=0 & hi6=0 & pfm=1 & op=0x0f8 { C = lcd_FLLDAB(); }
-:"WSTS" is perif=0 & hi6=0 & pfm=2 & op=0x0e8 { timer_WSTS(C); }
-:"RSTS" is perif=0 & hi6=0 & pfm=2 & op=0x0f8 { C = timer_RSTS(); }
+:"SRLDAB" is perif=0 & hi6=0 & pfm=1 & op=0x0e8 { lcd_SRLDAB($(C)); }
+:"FLLDAB" is perif=0 & hi6=0 & pfm=1 & op=0x0f8 { $(C) = lcd_FLLDAB(); }
+:"WSTS" is perif=0 & hi6=0 & pfm=2 & op=0x0e8 { timer_WSTS($(C)); }
+:"RSTS" is perif=0 & hi6=0 & pfm=2 & op=0x0f8 { $(C) = timer_RSTS(); }
 :"STREAD" is perif=0 & hi6=0 & pfm=3 & op=0x0e8 { card_STREAD(); }
-:"SRLABC" is perif=0 & hi6=0 & pfm=1 & op=0x128 { lcd_SRLABC(C); }
-:"FLLABC" is perif=0 & hi6=0 & pfm=1 & op=0x138 { C = lcd_FLLABC(); }
-:"WSCR" is perif=0 & hi6=0 & pfm=2 & op=0x128 { timer_WSCR(C); }
-:"RSCR" is perif=0 & hi6=0 & pfm=2 & op=0x138 { C = timer_RSCR(); }
-:"SLLDAB" is perif=0 & hi6=0 & pfm=1 & op=0x168 { lcd_SLLDAB(C); }
-:"READEN" is perif=0 & hi6=0 & pfm=1 & op=0x178 { C = lcd_READEN(); }
-:"WINT" is perif=0 & hi6=0 & pfm=2 & op=0x168 { timer_WINT(C); }
-:"RINT" is perif=0 & hi6=0 & pfm=2 & op=0x178 { C = timer_RINT(); }
+:"SRLABC" is perif=0 & hi6=0 & pfm=1 & op=0x128 { lcd_SRLABC($(C)); }
+:"FLLABC" is perif=0 & hi6=0 & pfm=1 & op=0x138 { $(C) = lcd_FLLABC(); }
+:"WSCR" is perif=0 & hi6=0 & pfm=2 & op=0x128 { timer_WSCR($(C)); }
+:"RSCR" is perif=0 & hi6=0 & pfm=2 & op=0x138 { $(C) = timer_RSCR(); }
+:"SLLDAB" is perif=0 & hi6=0 & pfm=1 & op=0x168 { lcd_SLLDAB($(C)); }
+:"READEN" is perif=0 & hi6=0 & pfm=1 & op=0x178 { $(C) = lcd_READEN(); }
+:"WINT" is perif=0 & hi6=0 & pfm=2 & op=0x168 { timer_WINT($(C)); }
+:"RINT" is perif=0 & hi6=0 & pfm=2 & op=0x178 { $(C) = timer_RINT(); }
 :"CRDWPF" is perif=0 & hi6=0 & pfm=3 & op=0x168 { card_CRDWPF(); }
-:"SLLABC" is perif=0 & hi6=0 & pfm=1 & op=0x1a8 { lcd_SLLABC(C); }
-:"FLSDC" is perif=0 & hi6=0 & pfm=1 & op=0x1b8 { C = lcd_FLSDC(); }
-:"SRSDA" is perif=0 & hi6=0 & pfm=1 & op=0x1e8 { lcd_SRSDA(C); }
-:"FRSDA" is perif=0 & hi6=0 & pfm=1 & op=0x1f8 { C = lcd_FRSDA(); }
+:"SLLABC" is perif=0 & hi6=0 & pfm=1 & op=0x1a8 { lcd_SLLABC($(C)); }
+:"FLSDC" is perif=0 & hi6=0 & pfm=1 & op=0x1b8 { $(C) = lcd_FLSDC(); }
+:"SRSDA" is perif=0 & hi6=0 & pfm=1 & op=0x1e8 { lcd_SRSDA($(C)); }
+:"FRSDA" is perif=0 & hi6=0 & pfm=1 & op=0x1f8 { $(C) = lcd_FRSDA(); }
 :"STPINT" is perif=0 & hi6=0 & pfm=2 & op=0x1e8 { timer_STPINT(); }
 :"CRDOHF" is perif=0 & hi6=0 & pfm=3 & op=0x1e8 { card_CRDOHF(); }
-:"SRSDB" is perif=0 & hi6=0 & pfm=1 & op=0x228 { lcd_SRSDB(C); }
-:"FRSDB" is perif=0 & hi6=0 & pfm=1 & op=0x238 { C = lcd_FRSDB(); }
+:"SRSDB" is perif=0 & hi6=0 & pfm=1 & op=0x228 { lcd_SRSDB($(C)); }
+:"FRSDB" is perif=0 & hi6=0 & pfm=1 & op=0x238 { $(C) = lcd_FRSDB(); }
 :"CLRTST" is perif=0 & hi6=0 & pfm=2 & op=0x228 { timer_CLRTST(); }
-:"SRSDC" is perif=0 & hi6=0 & pfm=1 & op=0x268 { lcd_SRSDC(C); }
-:"FRSDC" is perif=0 & hi6=0 & pfm=1 & op=0x278 { C = lcd_FRSDC(); }
+:"SRSDC" is perif=0 & hi6=0 & pfm=1 & op=0x268 { lcd_SRSDC($(C)); }
+:"FRSDC" is perif=0 & hi6=0 & pfm=1 & op=0x278 { $(C) = lcd_FRSDC(); }
 :"SETTST" is perif=0 & hi6=0 & pfm=2 & op=0x268 { timer_SETTST(); }
 :"CRDINF" is perif=0 & hi6=0 & pfm=3 & op=0x268 { card_CRDINF(); }
-:"SLSDA" is perif=0 & hi6=0 & pfm=1 & op=0x2a8 { lcd_SLSDA(C); }
-:"FLSDA" is perif=0 & hi6=0 & pfm=1 & op=0x2b8 { C = lcd_FLSDA(); }
+:"SLSDA" is perif=0 & hi6=0 & pfm=1 & op=0x2a8 { lcd_SLSDA($(C)); }
+:"FLSDA" is perif=0 & hi6=0 & pfm=1 & op=0x2b8 { $(C) = lcd_FLSDA(); }
 :"ALMOFF" is perif=0 & hi6=0 & pfm=2 & op=0x2a8 { timer_ALMOFF(); }
-:"SLSDB" is perif=0 & hi6=0 & pfm=1 & op=0x2e8 { lcd_SLSDB(C); }
-:"FLSDB" is perif=0 & hi6=0 & pfm=1 & op=0x2f8 { C = lcd_FLSDB(); }
+:"SLSDB" is perif=0 & hi6=0 & pfm=1 & op=0x2e8 { lcd_SLSDB($(C)); }
+:"FLSDB" is perif=0 & hi6=0 & pfm=1 & op=0x2f8 { $(C) = lcd_FLSDB(); }
 :"ALMON" is perif=0 & hi6=0 & pfm=2 & op=0x2e8 { timer_ALMON(); }
 :"TSTBUF" is perif=0 & hi6=0 & pfm=3 & op=0x2e8 { card_TSTBUF(); }
-:"SRSDAB" is perif=0 & hi6=0 & pfm=1 & op=0x328 { lcd_SRSDAB(C); }
-:"FRSDAB" is perif=0 & hi6=0 & pfm=1 & op=0x338 { C = lcd_FRSDAB(); }
+:"SRSDAB" is perif=0 & hi6=0 & pfm=1 & op=0x328 { lcd_SRSDAB($(C)); }
+:"FRSDAB" is perif=0 & hi6=0 & pfm=1 & op=0x338 { $(C) = lcd_FRSDAB(); }
 :"STOPC" is perif=0 & hi6=0 & pfm=2 & op=0x328 { timer_STOPC(); }
 :"TRPCRD" is perif=0 & hi6=0 & pfm=3 & op=0x328 { card_TRPCRD(); }
-:"SLSDAB" is perif=0 & hi6=0 & pfm=1 & op=0x368 { lcd_SLSDAB(C); }
-:"FLSDAB" is perif=0 & hi6=0 & pfm=1 & op=0x378 { C = lcd_FLSDAB(); }
+:"SLSDAB" is perif=0 & hi6=0 & pfm=1 & op=0x368 { lcd_SLSDAB($(C)); }
+:"FLSDAB" is perif=0 & hi6=0 & pfm=1 & op=0x378 { $(C) = lcd_FLSDAB(); }
 :"STARTC" is perif=0 & hi6=0 & pfm=2 & op=0x368 { timer_STARTC(); }
 :"TCLCRD" is perif=0 & hi6=0 & pfm=3 & op=0x368 { card_TCLCRD(); }
-:"SRSABC" is perif=0 & hi6=0 & pfm=1 & op=0x3a8 { lcd_SRSABC(C); }
-:"RABCR" is perif=0 & hi6=0 & pfm=1 & op=0x3b8 { C = lcd_RABCR(); }
+:"SRSABC" is perif=0 & hi6=0 & pfm=1 & op=0x3a8 { lcd_SRSABC($(C)); }
+:"RABCR" is perif=0 & hi6=0 & pfm=1 & op=0x3b8 { $(C) = lcd_RABCR(); }
 :"PTB" is perif=0 & hi6=0 & pfm=2 & op=0x3a8 { timer_PTB(); }
-:"SLSABC" is perif=0 & hi6=0 & pfm=1 & op=0x3e8 { lcd_SLSABC(C); }
-:"RABCL" is perif=0 & hi6=0 & pfm=1 & op=0x3f8 { C = lcd_RABCL(); }
+:"SLSABC" is perif=0 & hi6=0 & pfm=1 & op=0x3e8 { lcd_SLSABC($(C)); }
+:"RABCL" is perif=0 & hi6=0 & pfm=1 & op=0x3f8 { $(C) = lcd_RABCL(); }
 :"PTA" is perif=0 & hi6=0 & pfm=2 & op=0x3e8 { timer_PTA(); }
 :"CRDFLG" is perif=0 & hi6=0 & pfm=3 & op=0x3e8 { card_CRDFLG(); }
-:"WRTEN" is perif=0 & hi6=0 & pfm=1 & op=0x2f0 { lcd_WRTEN(C); }
+:"WRTEN" is perif=0 & hi6=0 & pfm=1 & op=0x2f0 { lcd_WRTEN($(C)); }

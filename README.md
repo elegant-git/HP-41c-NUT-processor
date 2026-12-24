@@ -37,17 +37,14 @@ The decompiler's view of the stack commands. `R_SUB` is HP's `R^SUB`:
 void R_SUB(void)                    /* X<>Y
                                        function code 71 */
 {
-  C = stk_T;                        void X<>Y(void)
+  C.w = stk_T;                      void X<>Y(void)
   stk_T = stk_Z;                    {
-  stk_Z = stk_Y;                      undefined8 uVar1;
-  stk_Y = stk_X;
-  A = stk_X;                          uVar1 = stk_X;
-  stk_X = C;                          C = stk_X;
-  return;                             stk_X = stk_Y;
-}                                     A = stk_Y;
-                                      stk_Y = uVar1;
-                                      NFRPR();
-                                      return;
+  stk_Z = stk_Y;                      C.w = stk_X;
+  stk_Y = stk_X;                      stk_X = stk_Y;
+  A.w = stk_X;                        A.w = stk_Y;
+  stk_X = C.w;                        stk_Y = C.w;
+  return;                             NFRPR();
+}                                     return;
                                     }
 ```
 
@@ -63,10 +60,10 @@ field of N. Their inputs and types are worked out from the code:
 void PCT(hpnum A,hpnum N)               {
                                           SEPXY(B,M);
 {                                         MP2_10(A,C);
-  A._6_2_ = bcd_sub(A._6_2_,1,3);         NFRST(C,N_x);
-  A._6_2_ = bcd_sub(A._6_2_,1,3);         return;
+  A.f.x = bcd_sub(A.f.x,1,3);             NFRST(C,N_x);
+  A.f.x = bcd_sub(A.f.x,1,3);             return;
   C = N;                                }
-  MP2_10(CONCAT62(A._0_6_,A._6_2_),N);
+  MP2_10(A,N);
   NFRX(C);
   return;
 }
@@ -255,15 +252,23 @@ comments say so. Their results go back to the stack in `NFRX` and its relatives.
 
 A, B, C, M and N have 14 digits, digit 0 on the right. In Ghidra each is 8 bytes, in two parts:
 
-| Name | Digits | HP's field |
-|---|---|---|
-| `C_x` | 2-0 | X (exponent; digit 2 alone is XS) |
-| `C_ms` | 13-3 | S (digit 13) and M (12-3) |
-| `C_adr` | 6-3 | The address that `CXISA`, `GOTOC` and `STK=C` use |
-| `C` | all | W |
+| In the decompiler | In the module's source | Digits | HP's field |
+|---|---|---|---|
+| `C.w` or `C` | `C` | all | W |
+| `C.f.x` | `C_x` | 2-0 | X (exponent; digit 2 alone is XS) |
+| `C.ms` | `C_ms` | 13-3 | S (digit 13) and M (12-3) |
+| `C.w._4_2_` | `C_adr` | 6-3 | The address that `CXISA`, `GOTOC` and `STK=C` use |
 
-There are four zero bits above `C_x`, so digit 3 starts at bit 16. When a routine uses the whole register and a
-part of it, the decompiler writes the parts as `C._6_2_` (`C_x`) and `C._0_6_` (`C_ms`).
+There are four zero bits above X, so digit 3 starts at bit 16.
+
+Each register is a variable of the type `nutreg`, a union in the Data Type Manager, at a fixed place in the memory block
+`CPU`. `LDI 8` reads `C.f.x = 8`. Some forms need explaining:
+
+- `C.f` without `.x` is the whole register, like `C.w`. The decompiler picks one or the other.
+- `CONCAT62(C.ms,C.f.x - 1) & 0xffffffffffff0fff` is still there in some places. It joins the two parts, here `C.ms` unchanged
+  and X minus 1, and the mask keeps X at three digits. It means `C.f.x = C.f.x - 1`.
+- `::C` is the register itself, in a routine where the decompiler also made a local copy called `C` to pass to a call.
+- A name such as `C_x` in a signature is a parameter that uses only that part.
 
 `ST` holds the status bits S0-S7: `(ST & 4) != 0` is `?S2=1`. S8-S13 are separate.
 
@@ -291,7 +296,8 @@ its register, so the body reads as before and every call shows what is passed: `
 | `lcdchar` | A character in G |
 | `ptrdigit` | The pointer P or Q, when callers use different values |
 | `hpreg` | Used, but the use does not tell what it is |
-| `alpha7`, `hpflags` | Types of the ALPHA registers and of the flags register |
+| `alpha7`, `hpflags`, `datareg` | The ALPHA registers, the flags register, and the other named data registers |
+| `nutreg` | A CPU register, whole or in parts. The types above for whole registers are based on it |
 
 - The evidence is the comment of each parameter (**Edit Function**, or hover over it): `digits 3-0: binary arithmetic, data address`.
 - Inputs that are not in the signature are in the routine's comment: `also reads: status S5; P = 3; chip 0 selected`.
@@ -382,8 +388,7 @@ One correction to HP's instruction table: it gives octal 1044 as the base of `HP
   mode, its comment says so.
 - Types are inferred. More than a third of the inputs only get the general type `hpreg`, and inputs that matter only on a rare
   path are listed like any other.
-- Two routines of the extended functions, `SAPHSB` and `SAPHS5`, show one call without its arguments, because Ghidra's
-  decompiler fails with them. Their comments say which.
+- A, B, C, M and N are memory to Ghidra, so its register windows and register search do not know them.
 - The mainframe labels are for the C and CV. In the CX, labels inside changed code are left out unless something
   still goes there. The CX's own additions have no HP names.
 - The main loop is one large piece of code that many routines run into. Functions there (`NFRPU`, `WKUP20`,

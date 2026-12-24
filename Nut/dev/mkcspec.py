@@ -25,7 +25,7 @@ T = '''<?xml version="1.0" encoding="UTF-8"?>
     <range space="rom"/>
     <range space="regs"/>
     <!-- Nut routines pass everything in registers, so the registers are treated as global variables -->
-    <range space="register" first="0x0" last="0x27"/>
+    <range space="cpu"/>
     <range space="register" first="0x40" last="0x48"/>
 %s  </global>
   <stackpointer register="RSP" space="rstk"/>

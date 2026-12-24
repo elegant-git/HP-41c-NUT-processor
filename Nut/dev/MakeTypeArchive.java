@@ -12,19 +12,27 @@ import ghidra.program.model.data.*;
 public class MakeTypeArchive extends GhidraScript {
 	@Override
 	public void run() throws Exception {
-		File f = new File(getScriptArgs()[0]);
-		f.delete();
-		FileDataTypeManager m = FileDataTypeManager.createFileArchive(f);
+		File file = new File(getScriptArgs()[0]);
+		file.delete();
+		FileDataTypeManager m = FileDataTypeManager.createFileArchive(file);
 		int t = m.startTransaction("types");
 		CategoryPath c = new CategoryPath("/HP41");
-		for (String n : "hpnum hpsignexp hpmantissa hpval hpreg memaddr alpha7 hpflags".split(" ")) m.addDataType(new TypedefDataType(c, n, UnsignedLongLongDataType.dataType, m), null);
+		StructureDataType f = new StructureDataType(c, "nutfields", 8, m);
+		f.replaceAtOffset(6, UnsignedShortDataType.dataType, 2, "x", "digits 2-0: exponent, field X");
+		UnionDataType u = new UnionDataType(c, "nutreg", m);
+		u.add(UnsignedLongLongDataType.dataType, "w", "all 14 digits, field W");
+		u.add(UnsignedInteger6DataType.dataType, "ms", "digits 13-3: sign and mantissa");
+		u.add(f, "f", "all 14 digits too, with field X by name");
+		DataType r = m.addDataType(u, null);
+		for (String n : "hpnum hpsignexp hpmantissa hpval hpreg memaddr".split(" ")) m.addDataType(new TypedefDataType(c, n, r, m), null);
+		for (String n : "datareg alpha7 hpflags".split(" ")) m.addDataType(new TypedefDataType(c, n, UnsignedLongLongDataType.dataType, m), null);
 		for (String n : "regaddr bin12 hpbyte".split(" ")) m.addDataType(new TypedefDataType(c, n, UnsignedShortDataType.dataType, m), null);
 		for (String n : "lcdchar ptrdigit".split(" ")) m.addDataType(new TypedefDataType(c, n, ByteDataType.dataType, m), null);
 		DataType w = m.addDataType(new TypedefDataType(c, "romword", UnsignedShortDataType.dataType, m), null);
 		m.addDataType(new TypedefDataType(c, "romaddr", new PointerDataType(w, 2, m), m), null);
 		m.endTransaction(t, true);
 		m.save();
-		println(m.getDataTypeCount(true) + " types in " + f);
+		println(m.getDataTypeCount(true) + " types in " + file);
 		m.close();
 	}
 }

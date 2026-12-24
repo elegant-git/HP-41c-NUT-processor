@@ -10,9 +10,14 @@
 # REGISTERS: 14 digits, digit 0 rightmost, in two parts inside eight bytes:
 #     A_ms  digits 13-3    (field S is the top digit, field M the other ten; six bytes, 44 bits)
 #     A_x   digits 2-0     (field X, two bytes, 12 bits)
-# The top four bits of both parts are always 0.  So the most used field, X, is a plain register, and
-# copying, exchanging, clearing and comparing the whole of A (field W) is one operation.  There are only
-# two parts, not three, because the decompiler loses the register names when a middle part is used.
+# The top four bits of both parts are always 0.  So the most used field, X, is a plain variable, and
+# copying, exchanging, clearing and comparing the whole of A (field W) is one operation.
+#
+# A, B, C, M and N are not registers in Ghidra's sense but memory in the space "cpu", written $(A), $(A_x) here.
+# Ghidra gives data types to memory only, never to registers, and with the type nutreg the decompiler can write
+# C.f.x = 8 where it would otherwise write C = CONCAT62(C._0_6_,8).
+# Such a value must be masked before it is shifted left, (a & 0xff) << 4, not (a << 4) & 0xff0: with memory the
+# decompiler's RuleAndCommute fails on the second form ("Free varnode has multiple descendants").
 #
 # CARRY: an instruction that does not set the carry clears it, so the carry only lives until the next
 # instruction.  cyk marks the instruction after one that can set it.  Everywhere else GONC, GSUBNC, GOLNC
@@ -26,16 +31,27 @@ define space regs     type=ram_space      size=2 wordsize=8;
 define space rstk     type=ram_space      size=2;
 define space register type=register_space size=2;
 
-define register offset=0x00 size=8 [ A B C M N ];
-define register offset=0x00 size=2 [ _ _ _ A_x _ _ _ B_x _ _ _ C_x _ _ _ M_x _ _ _ N_x ];
-define register offset=0x00 size=6 [ A_ms ];
-define register offset=0x08 size=6 [ B_ms ];
-define register offset=0x10 size=6 [ C_ms ];
-define register offset=0x18 size=6 [ M_ms ];
-define register offset=0x20 size=6 [ N_ms ];
-# digits 6-3 hold an address for GOTOC, CXISA, C=STK and STK=C.  These names only serve the decompiler
-define register offset=0x04 size=2 [ A_adr _ _ _ B_adr _ _ _ C_adr ];
-define register offset=0x00 size=4 [ A_top _ B_top _ C_top ];
+define space cpu      type=ram_space      size=2;
+
+# one block, so that the parts have no names that Ghidra would take for registers.  8 bytes are free at each end
+define cpu offset=0 size=56 [ FILE ];
+@define A "FILE[320,64]"
+@define A_ms "FILE[336,48]"
+@define A_x "FILE[320,16]"
+@define B "FILE[256,64]"
+@define B_ms "FILE[272,48]"
+@define B_x "FILE[256,16]"
+@define C "FILE[192,64]"
+@define C_ms "FILE[208,48]"
+@define C_x "FILE[192,16]"
+@define M "FILE[128,64]"
+@define M_ms "FILE[144,48]"
+@define M_x "FILE[128,16]"
+@define N "FILE[64,64]"
+@define N_ms "FILE[80,48]"
+@define N_x "FILE[64,16]"
+@define C_b "FILE[192,8]"		# digits 1-0
+@define C_adr "FILE[208,16]"	# digits 6-3, an address for GOTOC, CXISA, C=STK and STK=C
 
 define register offset=0x40 size=1 [ G ST FO S8 S9 S10 S11 S12 S13 ];	# ST holds S0-S7
 define register offset=0x50 size=1 [ P Q CARRY ];
@@ -114,6 +130,9 @@ define pcodeop pf_read;		define pcodeop pf_read_return;	define pcodeop pf_flag;
 define pcodeop pf_print;	define pcodeop pf_command;
 
 macro push(v) { RSP = RSP - 2; *[rstk]:2 RSP = v; }
+# before a call: a routine that only wrote parts of a register then passes the register itself, not a copy with
+# the same name.  Changes nothing
+macro whole() { $(A) = $(A); $(B) = $(B); $(C) = $(C); $(M) = $(M); $(N) = $(N); }
 macro pop(v)  { v = *[rstk]:2 RSP; RSP = RSP + 2; }
 
 ptr: is qsel=0 { export P; }
@@ -124,11 +143,11 @@ ptr: is qsel=1 { export Q; }
 #------------------------------------------------------------------------------------ long branches
 ldest: reloc is lo8; hi8 [ reloc = (hi8 << 8) | lo8; ] { export *[rom]:2 reloc; }
 
-:GOSUB  ldest is ($(N1) & cyk=0 & skp=0 & cls=1; w2h=0 & c2=0 & j2=0) & ldest { local ra:2 = inst_next >> 1; push(ra); call ldest; }
+:GOSUB  ldest is ($(N1) & cyk=0 & skp=0 & cls=1; w2h=0 & c2=0 & j2=0) & ldest { local ra:2 = inst_next >> 1; push(ra); whole(); call ldest; }
 :GOLONG ldest is ($(N1) & cyk=0 & cls=1; w2h=0 & c2=0 & j2=1) & ldest { goto ldest; }
-:GSUBNC ldest is ($(N1) & cyk=1 & cls=1; w2h=0 & c2=0 & j2=0) & ldest { if (CARRY) goto inst_next; local ra:2 = inst_next >> 1; push(ra); call ldest; }
+:GSUBNC ldest is ($(N1) & cyk=1 & cls=1; w2h=0 & c2=0 & j2=0) & ldest { if (CARRY) goto inst_next; local ra:2 = inst_next >> 1; push(ra); whole(); call ldest; }
 :GOLNC  ldest is ($(N1) & cyk=1 & cls=1; w2h=0 & c2=0 & j2=1) & ldest { if (CARRY == 0) goto ldest; }
-:GSUBC  ldest is ($(N1) & cyk=1 & cls=1; w2h=0 & c2=1 & j2=0) & ldest { if (CARRY == 0) goto inst_next; CARRY = 0; local ra:2 = inst_next >> 1; push(ra); call ldest; }
+:GSUBC  ldest is ($(N1) & cyk=1 & cls=1; w2h=0 & c2=1 & j2=0) & ldest { if (CARRY == 0) goto inst_next; CARRY = 0; local ra:2 = inst_next >> 1; push(ra); whole(); call ldest; }
 :GOLC   ldest is ($(N1) & cyk=1 & cls=1; w2h=0 & c2=1 & j2=1) & ldest { local c:1 = CARRY; CARRY = 0; if (c) goto ldest; }
 # the carry is always clear here, so these two never act
 :GSUBC  ldest is ($(N1) & cyk=0 & cls=1; w2h=0 & c2=1 & j2=0) & ldest { }
@@ -136,7 +155,7 @@ ldest: reloc is lo8; hi8 [ reloc = (hi8 << 8) | lo8; ] { export *[rom]:2 reloc; 
 
 # a routine that can also return 1-3 words further on; skp is set by HP41SetupROM.java
 sk: far is skp & cls=1 [ far = inst_start + 2 + skp; ] { export *[rom]:2 far; }
-:GOSUB  ldest is ($(N1) & cyk=0 & cls=1 & sk; w2h=0 & c2=0 & j2=0) & ldest { local ra:2 = inst_next >> 1; push(ra); call ldest; local s:1 = skip_return(); if (s != 0) goto sk; }
+:GOSUB  ldest is ($(N1) & cyk=0 & cls=1 & sk; w2h=0 & c2=0 & j2=0) & ldest { local ra:2 = inst_next >> 1; push(ra); whole(); call ldest; local s:1 = skip_return(); if (s != 0) goto sk; }
 
 #-------------------------------- port-dependent branches: a call to a mainframe routine, address in word 3
 rq:  reloc is lo8; hi8; def10 [ reloc = (inst_start & 0xfc00) | def10; ] { export *[rom]:2 reloc; }
@@ -149,24 +168,24 @@ rpg: reloc is lo8; hi8 [ reloc = (inst_start + 2) & 0xff00; ] { export *[rom]:2 
 sk3: far is skp & cls=1 [ far = inst_start + 3 + skp; ] { export *[rom]:2 far; }
 :GOLRH   rq is ($(N1) & cyk=0 & skp=0 & op=0x365; w2=0x03c; w3h=0) & rq { goto rq; }
 :GOLR    rq is ($(N1) & cyk=0 & skp=0 & op=0x369; w2=0x03c; w3h=0) & rq { goto rq; }
-:GOSUBRH rq is ($(N1) & cyk=0 & skp=0 & op=0x375; w2=0x03c; w3h=0) & rq { local ra:2 = inst_next >> 1; push(ra); call rq; }
-:GOSUBRH rq is ($(N1) & cyk=0 & op=0x375 & sk3; w2=0x03c; w3h=0) & rq { local ra:2 = inst_next >> 1; push(ra); call rq; local s:1 = skip_return(); if (s != 0) goto sk3; }
-:GOSUBR  rq is ($(N1) & cyk=0 & skp=0 & op=0x379; w2=0x03c; w3h=0) & rq { local ra:2 = inst_next >> 1; push(ra); call rq; }
-:GOSUBR  rq is ($(N1) & cyk=0 & op=0x379 & sk3; w2=0x03c; w3h=0) & rq { local ra:2 = inst_next >> 1; push(ra); call rq; local s:1 = skip_return(); if (s != 0) goto sk3; }
+:GOSUBRH rq is ($(N1) & cyk=0 & skp=0 & op=0x375; w2=0x03c; w3h=0) & rq { local ra:2 = inst_next >> 1; push(ra); whole(); call rq; }
+:GOSUBRH rq is ($(N1) & cyk=0 & op=0x375 & sk3; w2=0x03c; w3h=0) & rq { local ra:2 = inst_next >> 1; push(ra); whole(); call rq; local s:1 = skip_return(); if (s != 0) goto sk3; }
+:GOSUBR  rq is ($(N1) & cyk=0 & skp=0 & op=0x379; w2=0x03c; w3h=0) & rq { local ra:2 = inst_next >> 1; push(ra); whole(); call rq; }
+:GOSUBR  rq is ($(N1) & cyk=0 & op=0x379 & sk3; w2=0x03c; w3h=0) & rq { local ra:2 = inst_next >> 1; push(ra); whole(); call rq; local s:1 = skip_return(); if (s != 0) goto sk3; }
 :GOL0    rq0 is ($(N1) & cyk=0 & skp=0 & op=0x341; w2=0x08c; w3h=0) & rq0 { goto rq0; }
-:GOSUB0  rq0 is ($(N1) & cyk=0 & skp=0 & op=0x349; w2=0x08c; w3h=0) & rq0 { local ra:2 = inst_next >> 1; push(ra); call rq0; }
-:GOSUB0  rq0 is ($(N1) & cyk=0 & op=0x349 & sk3; w2=0x08c; w3h=0) & rq0 { local ra:2 = inst_next >> 1; push(ra); call rq0; local s:1 = skip_return(); if (s != 0) goto sk3; }
+:GOSUB0  rq0 is ($(N1) & cyk=0 & skp=0 & op=0x349; w2=0x08c; w3h=0) & rq0 { local ra:2 = inst_next >> 1; push(ra); whole(); call rq0; }
+:GOSUB0  rq0 is ($(N1) & cyk=0 & op=0x349 & sk3; w2=0x08c; w3h=0) & rq0 { local ra:2 = inst_next >> 1; push(ra); whole(); call rq0; local s:1 = skip_return(); if (s != 0) goto sk3; }
 :GOL1    rq1 is ($(N1) & cyk=0 & skp=0 & op=0x365; w2=0x08c; w3h=0) & rq1 { goto rq1; }
-:GOSUB1  rq1 is ($(N1) & cyk=0 & skp=0 & op=0x36d; w2=0x08c; w3h=0) & rq1 { local ra:2 = inst_next >> 1; push(ra); call rq1; }
-:GOSUB1  rq1 is ($(N1) & cyk=0 & op=0x36d & sk3; w2=0x08c; w3h=0) & rq1 { local ra:2 = inst_next >> 1; push(ra); call rq1; local s:1 = skip_return(); if (s != 0) goto sk3; }
+:GOSUB1  rq1 is ($(N1) & cyk=0 & skp=0 & op=0x36d; w2=0x08c; w3h=0) & rq1 { local ra:2 = inst_next >> 1; push(ra); whole(); call rq1; }
+:GOSUB1  rq1 is ($(N1) & cyk=0 & op=0x36d & sk3; w2=0x08c; w3h=0) & rq1 { local ra:2 = inst_next >> 1; push(ra); whole(); call rq1; local s:1 = skip_return(); if (s != 0) goto sk3; }
 :GOL2    rq2 is ($(N1) & cyk=0 & skp=0 & op=0x389; w2=0x08c; w3h=0) & rq2 { goto rq2; }
-:GOSUB2  rq2 is ($(N1) & cyk=0 & skp=0 & op=0x391; w2=0x08c; w3h=0) & rq2 { local ra:2 = inst_next >> 1; push(ra); call rq2; }
-:GOSUB2  rq2 is ($(N1) & cyk=0 & op=0x391 & sk3; w2=0x08c; w3h=0) & rq2 { local ra:2 = inst_next >> 1; push(ra); call rq2; local s:1 = skip_return(); if (s != 0) goto sk3; }
+:GOSUB2  rq2 is ($(N1) & cyk=0 & skp=0 & op=0x391; w2=0x08c; w3h=0) & rq2 { local ra:2 = inst_next >> 1; push(ra); whole(); call rq2; }
+:GOSUB2  rq2 is ($(N1) & cyk=0 & op=0x391 & sk3; w2=0x08c; w3h=0) & rq2 { local ra:2 = inst_next >> 1; push(ra); whole(); call rq2; local s:1 = skip_return(); if (s != 0) goto sk3; }
 :GOL3    rq3 is ($(N1) & cyk=0 & skp=0 & op=0x3ad; w2=0x08c; w3h=0) & rq3 { goto rq3; }
-:GOSUB3  rq3 is ($(N1) & cyk=0 & skp=0 & op=0x3b5; w2=0x08c; w3h=0) & rq3 { local ra:2 = inst_next >> 1; push(ra); call rq3; }
-:GOSUB3  rq3 is ($(N1) & cyk=0 & op=0x3b5 & sk3; w2=0x08c; w3h=0) & rq3 { local ra:2 = inst_next >> 1; push(ra); call rq3; local s:1 = skip_return(); if (s != 0) goto sk3; }
+:GOSUB3  rq3 is ($(N1) & cyk=0 & skp=0 & op=0x3b5; w2=0x08c; w3h=0) & rq3 { local ra:2 = inst_next >> 1; push(ra); whole(); call rq3; }
+:GOSUB3  rq3 is ($(N1) & cyk=0 & op=0x3b5 & sk3; w2=0x08c; w3h=0) & rq3 { local ra:2 = inst_next >> 1; push(ra); whole(); call rq3; local s:1 = skip_return(); if (s != 0) goto sk3; }
 # to the first word of this block of 256 words
-:GOSUBP rpg is ($(N1) & cyk=0 & skp=0 & op=0x3e9; w2=0x08c) & rpg { local ra:2 = inst_next >> 1; push(ra); call rpg; }
+:GOSUBP rpg is ($(N1) & cyk=0 & skp=0 & op=0x3e9; w2=0x08c) & rpg { local ra:2 = inst_next >> 1; push(ra); whole(); call rpg; }
 
 #------------------------------------------------------------------------------------ short branches
 sdest: reloc is disp [ reloc = inst_start + disp; ] { export *[rom]:2 reloc; }
@@ -181,23 +200,23 @@ sdest: reloc is disp [ reloc = inst_start + disp; ] { export *[rom]:2 reloc; }
 :"RTN NC" is $(N1) & cyk=1 & op=0x3a0 { if (CARRY) goto inst_next; local ra:2 = 0; pop(ra); return [ra]; }
 :"RTN C"  is $(N1) & cyk=0 & op=0x360 { }
 :"RTN NC" is $(N1) & cyk=0 & op=0x3a0 { local ra:2 = 0; pop(ra); return [ra]; }
-:GOTOC    is $(N1) & op=0x1e0 { local t:2 = C_ms:2; goto [t]; }
+:GOTOC    is $(N1) & op=0x1e0 { local t:2 = $(C_adr); goto [t]; }
 :GOKEYS   is $(N1) & op=0x230 { local k:1 = key_code(); local t:2 = ((inst_next >> 1) & 0xff00) | zext(k); goto [t]; }
 
 #------------------------------------------------------------------------------------ return stack
 :SPOPND   is $(N1) & op=0x020 { RSP = RSP + 2; }
-:"C=STK"  is $(N1) & op=0x1b0 { local ra:2 = 0; pop(ra); C_ms = (C_ms & 0xfffffff0000) | zext(ra); }
-:"STK=C"  is $(N1) & op=0x170 { local ra:2 = C_ms:2; push(ra); }
+:"C=STK"  is $(N1) & op=0x1b0 { local ra:2 = 0; pop(ra); $(C_ms) = ($(C_ms) & 0xfffffff0000) | zext(ra); }
+:"STK=C"  is $(N1) & op=0x170 { local ra:2 = $(C_adr); push(ra); }
 
 #------------------------------------------------------------------------------------ registers, constants
 @include "nut_fields.sinc"
 @include "nut_ops.sinc"
 
-:LC imm4  is $(N1) & cls=0 & sub=4 & imm4 & ptv=15 & ptr { C = set_digit(C, ptr, imm4:8); ptr = dec_pt(ptr); }
-:LDI imm10 is $(N1) & op=0x130; w2h=0 & imm10 { C_x = imm10; }
-:"G=C"    is $(N1) & op=0x058 & ptv=15 & ptr { local v:8 = get_digits(C, ptr, ptr + 1); G = v:1; }
-:"C=G"    is $(N1) & op=0x098 & ptv=15 & ptr { C = set_digits(C, ptr, ptr + 1, G); }
-:"CG EX"  is $(N1) & op=0x0d8 & ptv=15 & ptr { local v:8 = get_digits(C, ptr, ptr + 1); C = set_digits(C, ptr, ptr + 1, G); G = v:1; }
+:LC imm4  is $(N1) & cls=0 & sub=4 & imm4 & ptv=15 & ptr { $(C) = set_digit($(C), ptr, imm4:8); ptr = dec_pt(ptr); }
+:LDI imm10 is $(N1) & op=0x130; w2h=0 & imm10 { $(C_x) = imm10; }
+:"G=C"    is $(N1) & op=0x058 & ptv=15 & ptr { local v:8 = get_digits($(C), ptr, ptr + 1); G = v:1; }
+:"C=G"    is $(N1) & op=0x098 & ptv=15 & ptr { $(C) = set_digits($(C), ptr, ptr + 1, G); }
+:"CG EX"  is $(N1) & op=0x0d8 & ptv=15 & ptr { local v:8 = get_digits($(C), ptr, ptr + 1); $(C) = set_digits($(C), ptr, ptr + 1, G); G = v:1; }
 :"DEC PT" is $(N1) & op=0x3d4 & ptv=15 & ptr { ptr = dec_pt(ptr); }
 :"INC PT" is $(N1) & op=0x3dc & ptv=15 & ptr { ptr = inc_pt(ptr); }
 :"SEL P"  is $(N1) & op=0x0a0 [ qsel=0; globalset(inst_next,qsel); ] { }
@@ -206,47 +225,47 @@ sdest: reloc is disp [ reloc = inst_start + disp; ] { export *[rom]:2 reloc; }
 :SETHEX   is $(N1) & op=0x260 [ decm=0; globalset(inst_next,decm); ] { }
 :SETDEC   is $(N1) & op=0x2a0 [ decm=1; globalset(inst_next,decm); ] { }
 
-:"M=C"    is $(N1) & op=0x158 { M = C; }
-:"C=M"    is $(N1) & op=0x198 { C = M; }
-:"CM EX"  is $(N1) & op=0x1d8 { local t:8 = C; C = M; M = t; }
-:"N=C"    is $(N1) & op=0x070 { N = C; }
-:"C=N"    is $(N1) & op=0x0b0 { C = N; }
-:"CN EX"  is $(N1) & op=0x0f0 { local t:8 = C; C = N; N = t; }
-:CLRABC   is $(N1) & op=0x1a0 { A = 0; B = 0; C = 0; }
-:"C=CORA" is $(N1) & op=0x370 { C = C | A; }
-:"C=C.A"  is $(N1) & op=0x3b0 { C = C & A; }
+:"M=C"    is $(N1) & op=0x158 { $(M) = $(C); }
+:"C=M"    is $(N1) & op=0x198 { $(C) = $(M); }
+:"CM EX"  is $(N1) & op=0x1d8 { local t:8 = $(C); $(C) = $(M); $(M) = t; }
+:"N=C"    is $(N1) & op=0x070 { $(N) = $(C); }
+:"C=N"    is $(N1) & op=0x0b0 { $(C) = $(N); }
+:"CN EX"  is $(N1) & op=0x0f0 { local t:8 = $(C); $(C) = $(N); $(N) = t; }
+:CLRABC   is $(N1) & op=0x1a0 { $(A) = 0; $(B) = 0; $(C) = 0; }
+:"C=CORA" is $(N1) & op=0x370 { $(C) = $(C) | $(A); }
+:"C=C.A"  is $(N1) & op=0x3b0 { $(C) = $(C) & $(A); }
 
 #------------------------------------------------------------------------------------ status, flags, keys
 :"CLR ST" is $(N1) & op=0x3c4 { ST = 0; }
-:"ST=C"   is $(N1) & op=0x358 { ST = C_x:1; }
-:"C=ST"   is $(N1) & op=0x398 { C_x = (C_x & 0xf00) | zext(ST); }
-:"CST EX" is $(N1) & op=0x3d8 { local t:1 = C_x:1; C_x = (C_x & 0xf00) | zext(ST); ST = t; }
+:"ST=C"   is $(N1) & op=0x358 { ST = $(C_b); }
+:"C=ST"   is $(N1) & op=0x398 { $(C_x) = ($(C_x) & 0xf00) | zext(ST); }
+:"CST EX" is $(N1) & op=0x3d8 { local t:1 = $(C_b); $(C_x) = ($(C_x) & 0xf00) | zext(ST); ST = t; }
 :"F=SB"   is $(N1) & op=0x258 { FO = ST; }
 :"SB=F"   is $(N1) & op=0x298 { ST = FO; }
 :FEXSB    is $(N1) & op=0x2d8 { local t:1 = FO; FO = ST; ST = t; }
 :"RST KB" is $(N1) & op=0x3c8 { key_reset(); }
 :"CHK KB" is $(N1) & op=0x3cc [ cyk=1; globalset(inst_next,cyk); ] { CARRY = key_down(); }
-:"C=KEYS" is $(N1) & op=0x220 { local k:1 = key_code(); C_ms = (C_ms & 0xfffffffff00) | zext(k); }
+:"C=KEYS" is $(N1) & op=0x220 { local k:1 = key_code(); $(C_ms) = ($(C_ms) & 0xfffffffff00) | zext(k); }
 :"?LLD"   is $(N1) & op=0x160 [ cyk=1; globalset(inst_next,cyk); ] { CARRY = low_battery(); }
 
 #------------------------------------------------------------------------------------ memory
-:"C=REGN" rn is $(N1) & pfm=0 & chip0=0 & cls=0 & sub=14 & rn & imm4 & nz4!=0 { DADD = (DADD & 0x3f0) | imm4; C = *[regs]:8 DADD; }
-:"REGN=C" rn is $(N1) & pfm=0 & chip0=0 & cls=0 & sub=10 & rn & imm4 { DADD = (DADD & 0x3f0) | imm4; *[regs]:8 DADD = C; }
-:"C=REGN" rn is $(N1) & pfm=0 & chip0=1 & cls=0 & sub=14 & rn & imm4 & nz4!=0 { local a:2 = imm4; DADD = a; C = *[regs]:8 a; }
-:"REGN=C" rn is $(N1) & pfm=0 & chip0=1 & cls=0 & sub=10 & rn & imm4 { local a:2 = imm4; DADD = a; *[regs]:8 a = C; }
+:"C=REGN" rn is $(N1) & pfm=0 & chip0=0 & cls=0 & sub=14 & rn & imm4 & nz4!=0 { DADD = (DADD & 0x3f0) | imm4; $(C) = *[regs]:8 DADD; }
+:"REGN=C" rn is $(N1) & pfm=0 & chip0=0 & cls=0 & sub=10 & rn & imm4 { DADD = (DADD & 0x3f0) | imm4; *[regs]:8 DADD = $(C); }
+:"C=REGN" rn is $(N1) & pfm=0 & chip0=1 & cls=0 & sub=14 & rn & imm4 & nz4!=0 { local a:2 = imm4; DADD = a; $(C) = *[regs]:8 a; }
+:"REGN=C" rn is $(N1) & pfm=0 & chip0=1 & cls=0 & sub=10 & rn & imm4 { local a:2 = imm4; DADD = a; *[regs]:8 a = $(C); }
 # timer and card reader have their own meaning only for some numbers
-:"C=REGN" rn is $(N1) & pfm=2 & cls=0 & sub=14 & rn & imm4 { C = pf_read(imm4:1); }
-:"C=REGN" rn is $(N1) & pfm=3 & cls=0 & sub=14 & rn & imm4 { C = pf_read(imm4:1); }
-:"REGN=C" rn is $(N1) & pfm=2 & cls=0 & sub=10 & rn & imm4 { pf_command(imm4:1, C); }
-:"REGN=C" rn is $(N1) & pfm=3 & cls=0 & sub=10 & rn & imm4 { pf_command(imm4:1, C); }
-:"C=DATA" is $(N1) & pfm=0 & op=0x038 { C = *[regs]:8 DADD; }
-:"DATA=C" is $(N1) & op=0x2f0 { *[regs]:8 DADD = C; }
-:"DADD=C" is $(N1) & op=0x270 { DADD = C_x & 0x3ff; }
-:"PFAD=C" is $(N1) & op=0x3f0 { PFAD = C_x & 0xff; }
+:"C=REGN" rn is $(N1) & pfm=2 & cls=0 & sub=14 & rn & imm4 { $(C) = pf_read(imm4:1); }
+:"C=REGN" rn is $(N1) & pfm=3 & cls=0 & sub=14 & rn & imm4 { $(C) = pf_read(imm4:1); }
+:"REGN=C" rn is $(N1) & pfm=2 & cls=0 & sub=10 & rn & imm4 { pf_command(imm4:1, $(C)); }
+:"REGN=C" rn is $(N1) & pfm=3 & cls=0 & sub=10 & rn & imm4 { pf_command(imm4:1, $(C)); }
+:"C=DATA" is $(N1) & pfm=0 & op=0x038 { $(C) = *[regs]:8 DADD; }
+:"DATA=C" is $(N1) & op=0x2f0 { *[regs]:8 DADD = $(C); }
+:"DADD=C" is $(N1) & op=0x270 { DADD = $(C_x) & 0x3ff; }
+:"PFAD=C" is $(N1) & op=0x3f0 { PFAD = $(C_x) & 0xff; }
 :CLRREG   is $(N1) & op=0x2b0 { clear_registers(DADD); }
-:CXISA    is $(N1) & op=0x330 { local a:2 = C_ms:2; C_x = *[rom]:2 a; }
-:WROM     is $(N1) & op=0x040 { local a:2 = C_ms:2; *[rom]:2 a = C_x; }
-:WPTOG    is $(N1) & op=0x1f0 { rom_write_toggle(C); }
+:CXISA    is $(N1) & op=0x330 { local a:2 = $(C_adr); $(C_x) = *[rom]:2 a; }
+:WROM     is $(N1) & op=0x040 { local a:2 = $(C_adr); *[rom]:2 a = $(C_x); }
+:WPTOG    is $(N1) & op=0x1f0 { rom_write_toggle($(C)); }
 
 #------------------------------------------------------------------------------------ display, power
 :NOP      is $(N1) & op=0x000 { }
@@ -262,11 +281,11 @@ sdest: reloc is disp [ reloc = inst_start + disp; ] { export *[rom]:2 reloc; }
 :SELPF imm4 is $(N1) & cls=0 & sub=9 & imm4 [ perif=1; globalset(inst_next,perif); ] { pf_select(imm4:1); }
 # the HP-IL chip has registers 0-7
 :"HPL=CH" n3, qch is $(N1) & cls=0 & sub=9 & b9=0 & n3; w2h=0 & q0=1 & q1=0 & qch { pil_send(n3:1, qch:1); }
-:"HPIL=C" n3 is $(N1) & cls=0 & sub=0 & b9=1 & n3 { pil_write(n3:1, C_x:1); }
+:"HPIL=C" n3 is $(N1) & cls=0 & sub=0 & b9=1 & n3 { pil_write(n3:1, $(C_b)); }
 
 :PFCHNR pch is perif=1 & hi6=0 & cls=0 & pch [ perif=1; globalset(inst_next,perif); ] { pf_char(pch:1); }
 :PFCHR  pch is perif=1 & hi6=0 & cls=1 & pch { pf_char_return(pch:1); }
-:"C=PFNR" imm4 is perif=1 & hi6=0 & p6=0x3a & imm4 [ perif=1; globalset(inst_next,perif); ] { C = pf_read(imm4:1); }
-:"C=PFR"  imm4 is perif=1 & hi6=0 & p6=0x3b & imm4 { C = pf_read_return(imm4:1); }
+:"C=PFNR" imm4 is perif=1 & hi6=0 & p6=0x3a & imm4 [ perif=1; globalset(inst_next,perif); ] { $(C) = pf_read(imm4:1); }
+:"C=PFR"  imm4 is perif=1 & hi6=0 & p6=0x3b & imm4 { $(C) = pf_read_return(imm4:1); }
 :"?PFSET" imm4 is perif=1 & hi6=0 & p6=0x03 & imm4 [ cyk=1; globalset(inst_next,cyk); ] { CARRY = pf_flag(imm4:1); }
-:PRINTS   is perif=1 & hi6=0 & op=0x007 { pf_print(C); }
+:PRINTS   is perif=1 & hi6=0 & op=0x007 { pf_print($(C)); }

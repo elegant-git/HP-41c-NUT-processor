@@ -845,9 +845,19 @@ public class HP41SetupROM extends GhidraScript {
 		/** the data types, in the category HP41 */
 		void types() {
 			DataTypeManager m = currentProgram.getDataTypeManager();
-			Object[][] t = { { UnsignedLongLongDataType.dataType, "hpnum", "hpsignexp", "hpmantissa", "hpval", "hpreg", "memaddr", "alpha7", "hpflags" },
-				{ UnsignedShortDataType.dataType, "regaddr", "bin12", "hpbyte" }, { ByteDataType.dataType, "lcdchar", "ptrdigit" } };
 			CategoryPath c = new CategoryPath("/HP41");
+			// a register: whole or in parts.  The struct must not name ms as well, or the decompiler splits stores in two
+			StructureDataType f = new StructureDataType(c, "nutfields", 8, m);
+			f.replaceAtOffset(6, UnsignedShortDataType.dataType, 2, "x", "digits 2-0: exponent, field X");
+			UnionDataType u = new UnionDataType(c, "nutreg", m);
+			u.add(UnsignedLongLongDataType.dataType, "w", "all 14 digits, field W");
+			u.add(UnsignedInteger6DataType.dataType, "ms", "digits 13-3: sign and mantissa");
+			u.add(f, "f", "all 14 digits too, with field X by name");
+			DataType r = m.addDataType(u, DataTypeConflictHandler.REPLACE_HANDLER);
+			type.put("nutreg", r);
+			Object[][] t = { { r, "hpnum", "hpsignexp", "hpmantissa", "hpval", "hpreg", "memaddr" },
+				{ UnsignedLongLongDataType.dataType, "datareg", "alpha7", "hpflags" },
+				{ UnsignedShortDataType.dataType, "regaddr", "bin12", "hpbyte" }, { ByteDataType.dataType, "lcdchar", "ptrdigit" } };
 			for (Object[] g : t) for (int k = 1; k < g.length; k++)
 				type.put((String) g[k], m.addDataType(new TypedefDataType(c, (String) g[k], (DataType) g[0], m), DataTypeConflictHandler.REPLACE_HANDLER));
 			DataType w = m.addDataType(new TypedefDataType(c, "romword", UnsignedShortDataType.dataType, m), DataTypeConflictHandler.REPLACE_HANDLER);
@@ -945,7 +955,7 @@ public class HP41SetupROM extends GhidraScript {
 		void sign(Function fn, List<In> l) throws Exception {
 			List<ParameterImpl> ps = new ArrayList<>();
 			for (In i : l) {
-				ParameterImpl q = new ParameterImpl(i.reg, type.get(i.type), reg(i.reg), currentProgram);
+				ParameterImpl q = new ParameterImpl(i.reg, type.get(i.type), storage(i.reg), currentProgram);
 				q.setComment(i.note);
 				ps.add(q);
 			}
@@ -1513,6 +1523,32 @@ public class HP41SetupROM extends GhidraScript {
 		}
 	}
 
+	static final String CPU = "ABCMN";
+
+	Address cpu(int k) { return currentProgram.getAddressFactory().getAddressSpace("cpu").getAddressInThisSpaceOnly(8 * k + 8); }
+
+	/** where A, B_x, G and so on are kept: A, B, C, M and N in the space cpu, see nut.slaspec */
+	VariableStorage storage(String n) throws Exception {
+		int k = n.length() == 1 || n.charAt(1) == '_' ? CPU.indexOf(n.charAt(0)) : -1;
+		if (k < 0) return new VariableStorage(currentProgram, reg(n));
+		if (n.length() == 1) return new VariableStorage(currentProgram, cpu(k), 8);
+		return new VariableStorage(currentProgram, cpu(k).add(n.endsWith("_adr") ? 4 : 6), 2);		// digits 6-3 or 2-0
+	}
+
+	/** gives A, B, C, M and N their name and type */
+	void cpu(SymbolTable st) throws Exception {
+		if (currentProgram.getMemory().getBlock(cpu(0)) == null) currentProgram.getMemory().createUninitializedBlock("CPU", cpu(0), 8 * CPU.length(), false);
+		// what is not writable is constant to the decompiler
+		currentProgram.getMemory().getBlock(cpu(0)).setWrite(true);
+		Listing lst = currentProgram.getListing();
+		for (int k = 0; k < CPU.length(); k++) {
+			Address a = cpu(k);
+			lst.clearCodeUnits(a, a.add(7), false);
+			lst.createData(a, inputs.type.get("nutreg"));
+			if (st.getPrimarySymbol(a) == null || st.getPrimarySymbol(a).getSource() == SourceType.DEFAULT) st.createLabel(a, CPU.substring(k, k + 1), SourceType.IMPORTED);
+		}
+	}
+
 	Register reg(String n) { return currentProgram.getRegister(n); }
 
 	void apply(Map<Integer, Integer> owner, Map<Integer, String> plate, Map<Integer, Integer> names, TreeMap<Integer, Integer> arrays,
@@ -1534,6 +1570,7 @@ public class HP41SetupROM extends GhidraScript {
 
 		inputs.types();
 		registers(st);
+		cpu(st);
 
 		// what is known at each instruction goes into the disassembly context
 		ProgramContext ctx = currentProgram.getProgramContext();
@@ -1729,12 +1766,13 @@ public class HP41SetupROM extends GhidraScript {
 		AddressSpace regs = currentProgram.getAddressFactory().getAddressSpace("regs");
 		Address z = regs.getAddressInThisSpaceOnly(0);
 		if (currentProgram.getMemory().getBlock(z) == null) currentProgram.getMemory().createUninitializedBlock("REGS", z, 0x400 * 8, false);
+		currentProgram.getMemory().getBlock(z).setWrite(true);
 		Listing lst = currentProgram.getListing();
 		for (int k = 0; k < 16; k++) {
 			Address a = z.add(8 * k);
-			DataType t = inputs.type.get(k < 5 ? "hpval" : k < 9 ? "alpha7" : k == 14 ? "hpflags" : "hpreg");
+			DataType t = inputs.type.get(k >= 5 && k < 9 ? "alpha7" : k == 14 ? "hpflags" : "datareg");
 			Data d = lst.getDefinedDataAt(a);
-			if (d == null || d.getDataType() instanceof Undefined8DataType) { lst.clearCodeUnits(a, a.add(7), false); lst.createData(a, t); }
+			if (d == null || d.getDataType() instanceof Undefined8DataType || d.getDataType().getCategoryPath().equals(new CategoryPath("/HP41"))) { lst.clearCodeUnits(a, a.add(7), false); lst.createData(a, t); }
 			if (st.getPrimarySymbol(a) == null || st.getPrimarySymbol(a).getSource() == SourceType.DEFAULT) st.createLabel(a, STATUS[k], SourceType.IMPORTED);
 			lst.getCodeUnitAt(a).setComment(CommentType.EOL, STATUSNOTE[k]);
 		}
