@@ -1198,6 +1198,7 @@ public class HP41SetupROM extends GhidraScript {
 			return;
 		}
 		nameImported();
+		removeAbsent(currentProgram, -1);
 		addSiblings();
 		loadImages();
 		mainframe = img[0] != null && img[1] != null && img[2] != null;
@@ -1217,6 +1218,7 @@ public class HP41SetupROM extends GhidraScript {
 
 		if (mainframe) {
 			label.putAll(readLabels("SYSTEMLABELS.TXT", 0, 0x3000, 0));
+			if (img[4] != null) { label.put(DIAG, "DIAGNOSTIC"); plate.put(DIAG, DIAGNOTE); }
 			label.put(0, "wake_light_sleep");
 			label.put(2, "wake_deep_sleep");
 			roots.put(0, vector.clone());
@@ -1428,6 +1430,39 @@ public class HP41SetupROM extends GhidraScript {
 		}
 	}
 
+	static final int DIAG = 0x4000;
+	static final String DIAGNOTE = "entry point of a ROM at page 4 that takes over the calculator, such as HP's service module\n" +
+		"called at every wake-up, from light sleep (0180) and from deep sleep (01AD), and before going back to light sleep\n" +
+		"no ROM at page 4: the word here reads as 0, and the call returns at once";
+
+	/** Ghidra names a call only if there is memory at its target: one word for each known entry point of a page that is not loaded */
+	void nameAbsent(ReferenceManager rm, FunctionManager fm, Listing lst) throws Exception {
+		TreeMap<Integer, String> known = new TreeMap<>();
+		if (img[6] == null) known.putAll(readLabels("SYSTEMLABELS.TXT", 0x6fd1, 0x6fee, 0));
+		if (img[4] == null) known.put(DIAG, "DIAGNOSTIC");
+		int n = 0;
+		for (Map.Entry<Integer, String> k : known.entrySet()) {
+			Address a = at(k.getKey());
+			if (!rm.hasReferencesTo(a) || currentProgram.getMemory().getBlock(a) != null) continue;
+			MemoryBlock b = currentProgram.getMemory().createUninitializedBlock("ROM" + Integer.toHexString(k.getKey()).toUpperCase() + ABSENT, a, 2, false);
+			b.setExecute(true); b.setWrite(false);
+			b.setComment("Page not loaded; only here to give the entry point a name");
+			fm.createFunction(k.getValue(), a, new AddressSet(a, a.add(1)), SourceType.IMPORTED);
+			lst.getCodeUnitAt(a).setComment(CommentType.PLATE, k.getKey() == DIAG ? DIAGNOTE : "in the printer ROM, page 6, which is not loaded");
+			n++;
+		}
+		if (n > 0) println("Named " + n + " entry points in pages that are not loaded");
+	}
+
+	static final String ABSENT = "_absent";
+
+	/** takes out what nameAbsent added, in one page or, for -1, in all of them */
+	static void removeAbsent(Program program, int page) throws Exception {
+		for (MemoryBlock b : program.getMemory().getBlocks())
+			if (!b.isInitialized() && b.getName().endsWith(ABSENT) && (page < 0 || b.getStart().getOffset() / 8192 == page))
+				program.getMemory().removeBlock(b, ghidra.util.task.TaskMonitor.DUMMY);
+	}
+
 	/** offers to load NUT1 and NUT2 from the folder NUT0 came from */
 	void addSiblings() throws Exception {
 		Memory mem = currentProgram.getMemory();
@@ -1637,6 +1672,8 @@ public class HP41SetupROM extends GhidraScript {
 			CodeUnit u = lst.getCodeUnitContaining(at(c.getKey()));
 			if (u != null) { String o = u.getComment(CommentType.EOL); u.setComment(CommentType.EOL, o == null || o.equals(c.getValue()) ? c.getValue() : o + "; " + c.getValue()); }
 		}
+
+		if (mainframe) nameAbsent(rm, fm, lst);
 
 		monitor.setMessage("Checking signatures");
 		inputs.check();

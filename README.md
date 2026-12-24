@@ -129,6 +129,14 @@ setup again.
 | HP-41CX extended functions | 3 | 1 |
 | Further banks of a switched ROM | the page they share | 2 to 4, become overlays |
 
+Page 4 belongs to no port. The mainframe calls address 4000 at every wake-up, so that a ROM there, such as HP's service
+module, can take over the calculator. HP calls that entry `DIAGNOSTIC`. With no ROM there the word reads as 0 and the call returns
+at once.
+
+Ghidra can name a call only if there is memory at its target. So the setup adds blocks of one word, such as
+`ROM4000_absent`, for `DIAGNOSTIC` and for the printer's entry points `PRT1` to `PRT15` while pages 4 and 6 are not loaded.
+`HP41AddModule.java` removes them when you add the real page. Opening one shows `halt_baddata()`, because there is no code.
+
 Each port has two pages: port 1 is 8 and 9, port 2 is A and B, port 3 is C and D, port 4 is E and F.
 
 ### An 8K ROM: two pages (PPC ROM)

@@ -56,6 +56,9 @@ public class HP41AddModule extends GhidraScript {
 		if (bank > 1) name += "_bank" + bank;
 		for (int p = 0; p < pages; p++) {
 			Address at = rom.getAddressInThisSpaceOnly((long) (page + p) * 8192);
+			// one-word blocks that HP41SetupROM made to name the entry points of a missing page
+			for (MemoryBlock b : mem.getBlocks())
+				if (!b.isInitialized() && b.getName().endsWith("_absent") && b.getStart().getAddressSpace() == rom && b.getStart().getOffset() / 8192 == page + p) mem.removeBlock(b, monitor);
 			if (bank == 1 && mem.getBlock(at) != null) throw new IOException("page " + Integer.toHexString(page + p).toUpperCase() + " is already in use by " + mem.getBlock(at).getName());
 			MemoryBlock b = mem.createInitializedBlock(pages == 1 ? name : name + "_" + p, at, new ByteArrayInputStream(d, p * 8192, 8192), 8192, monitor, bank > 1);
 			b.setExecute(true);
