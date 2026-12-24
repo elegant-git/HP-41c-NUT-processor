@@ -721,6 +721,7 @@ public class HP41SetupROM extends GhidraScript {
 			popup("Open a program with the language Nut first (File > Import File, Raw Binary, language Nut, base address 0).");
 			return;
 		}
+		nameImported();
 		addSiblings();
 		loadImages();
 		mainframe = img[0] != null && img[1] != null && img[2] != null;
@@ -917,6 +918,19 @@ public class HP41SetupROM extends GhidraScript {
 			if (word(a) != 0) { roots.put(a, vector.clone()); label.putIfAbsent(a, "poll_" + poll[k].replaceAll("[ /]", "_")); }
 		}
 		println(String.format("Page %s: XROM %d, ROM id %s, %d functions, labels: %s", at(base), id, rom, found, best == null ? "function names only" : from));
+	}
+
+	/** the Raw Binary importer names its block after the address space; call it ROM0, or ROM8 for page 8, like the pages added later */
+	void nameImported() throws Exception {
+		AddressSpace rom = currentProgram.getAddressFactory().getDefaultAddressSpace();
+		for (MemoryBlock b : currentProgram.getMemory().getBlocks()) {
+			if (b.getStart().getAddressSpace() != rom || !b.getName().equalsIgnoreCase(rom.getName())) continue;
+			long first = b.getStart().getOffset() / 8192, last = b.getEnd().getOffset() / 8192;
+			String n = "ROM" + Long.toHexString(first).toUpperCase();
+			if (last > first) n += "-" + Long.toHexString(last).toUpperCase();
+			b.setName(n);
+			println("Named the imported block " + n);
+		}
 	}
 
 	/** offers to load NUT1 and NUT2 from the folder NUT0 came from */

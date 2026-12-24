@@ -93,6 +93,10 @@ Ghidra compiles the language the first time it is used, which takes a few second
 Manual alternative: unzip and copy the `Nut` folder to `<ghidra>/Ghidra/Processors/`, then restart. Use one
 way or the other, not both.
 
+**Upgrading:** in **File > Install Extensions**, untick **Nut**, restart, then install the new zip and restart again. If
+you copy the folder by hand, Ghidra may go on using the old compiled scripts; delete `osgi/compiled-bundles` in your
+Ghidra settings folder to prevent that.
+
 ## Load the mainframe
 
 1. Put the three ROM files in one folder, with names that differ only in the page number: `NUT0.ROM`,
@@ -101,7 +105,7 @@ way or the other, not both.
    **default**. Leave the base address at 0.
 3. Open it in the CodeBrowser and answer **No** to "analyze now?".
 4. **Window > Script Manager**, category **HP41**, run **HP41SetupROM.java**. It adds the files for pages 1 and 2
-   by itself, and takes a few seconds.
+   by itself, names the memory blocks `ROM0`, `ROM1` and `ROM2`, and takes a few seconds.
 5. Press **G** and go to a name (`X<>Y`, `R^SUB`, `NFRPU`) or an address (`14ED`).
 
 Addresses are the real Nut addresses, counted in words. Auto-analysis is not needed, and does no harm.
@@ -123,8 +127,77 @@ setup again.
 | HP-41CX extended functions | 3 | 1 |
 | Further banks of a switched ROM | the page they share | 2 to 4, become overlays |
 
-The Advantage Pac, for example, is three files: lower at page 8, upper bank 1 at page 9 and upper bank 2 at
-page 9, bank 2.
+Each port has two pages: port 1 is 8 and 9, port 2 is A and B, port 3 is C and D, port 4 is E and F.
+
+### An 8K ROM: two pages (PPC ROM)
+
+An 8K module fills both pages of its port: the lower 4K goes to page 8, the upper 4K to page 9. Both are visible to
+the calculator at the same time, so **both are bank 1**.
+
+**One 8K file** (16,384 bytes, or 10,240 packed): run `HP41AddModule.java` once.
+
+| Asked for | Enter |
+|---|---|
+| File | the 8K file |
+| Page | `8` |
+| Bank | `1` |
+
+The script puts the second half at page 9 by itself. The memory blocks are named after the file, with `_0` and
+`_1` added.
+
+**Two 4K files** (8,192 bytes each): run `HP41AddModule.java` twice.
+
+| Run | File | Page | Bank |
+|---|---|---|---|
+| 1 | lower 4K | `8` | `1` |
+| 2 | upper 4K | `9` | `1` |
+
+After the first run, functions that are in the other half show "not loaded" in their comment. The second run
+fills them in.
+
+The two halves usually have different XROM numbers, and the console shows them, so you can see that they are the
+right way round. For the PPC ROM, expect XROM 10 and XROM 20. It consists mostly of user programs, so look at the
+step comments at the `prgm_...` labels rather than at the decompiler. The PPC ROM itself was not tested; these steps were
+tested with the two lower banks of the Advantage Pac, as one file and as two.
+
+### A bank-switched ROM (Advantage Pac)
+
+A bank-switched ROM has more pages than its port has room for. Two or more of them share one page address, and the
+ROM switches between them with `ENROM1`, `ENROM2` and so on. The Advantage Pac has 12K: one lower page, and
+two banks for the upper page. Run `HP41AddModule.java` three times:
+
+| Run | File | Page | Bank |
+|---|---|---|---|
+| 1 | lower (`AdvL1`) | `8` | `1` |
+| 2 | upper, bank 1 (`AdvU1`) | `9` | `1` |
+| 3 | upper, bank 2 (`AdvU2`) | `9` | `2` |
+
+The console should then show XROM 22 for page 8, XROM 24 for page 9, and "no function table" for the second bank,
+which is normal.
+
+Or all three in one headless command:
+
+```
+analyzeHeadless <dir> <project> -import NUT0.ROM -processor Nut:BE:16:HP41 -loader BinaryLoader \
+    -noanalysis -postScript HP41AddModule.java /roms/AdvL1.rom 8 /roms/AdvU1.rom 9 /roms/AdvU2.rom 9 2
+```
+
+**Finding bank 2 in Ghidra.** Two pages cannot have the same address, so banks 2 to 4 become overlays: address
+spaces of their own, named after the file. In the Memory Map (**Window > Memory Map**) the second upper bank is
+`AdvU2_bank2`, and its addresses are written `AdvU2_bank2::9000`. Double-click the block's start address to go there, or press **G**
+and type that address. Plain `9000` is always bank 1.
+
+**What to know about the second bank:**
+
+- "page 9 is already in use" means that the bank was entered as 1. Run the script again with bank 2.
+- The second bank has no function table, so part of it stays undefined. Press **D** where code continues.
+- Calls from other pages go to bank 1, because the script does not track which bank is switched on. After an
+  `ENROM2`, look up the target address in the overlay yourself.
+- At most three overlay banks fit in one program.
+- One file holding all banks after each other cannot be added in one go, since its pages would be placed at
+  8, 9 and A. Split it into 4K files first.
+
+### A plug-in ROM on its own
 
 A plug-in ROM can also be imported on its own (Raw Binary, base address 8000 for page 8, then
 HP41SetupROM.java), but the mainframe makes a big difference: names for its routines, and knowing what they
