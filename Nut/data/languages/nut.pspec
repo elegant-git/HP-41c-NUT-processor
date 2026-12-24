@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<processor_spec>
+  <properties>
+    <property key="useOperandReferenceAnalyzerSwitchTables" value="false"/>
+    <!-- these heuristics misjudge routines that take words after the call, or skip one on return -->
+    <property key="enableNoReturnAnalysis" value="false"/>
+    <property key="enableSharedReturnAnalysis" value="false"/>
+    <property key="addressesDoNotAppearDirectlyInCode" value="true"/>
+  </properties>
+  <programcounter register="PC"/>
+  <context_data>
+    <context_set space="rom">
+      <set name="decm" val="0"/>
+      <set name="qsel" val="0"/>
+      <set name="ptv" val="15" description="value of the active pointer, 15 = not known"/>
+    </context_set>
+  </context_data>
+  <default_memory_blocks>
+    <memory_block name="REGS" start_address="regs:0" length="0x2000" initialized="false"/>
+  </default_memory_blocks>
+</processor_spec>

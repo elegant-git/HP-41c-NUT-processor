@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<language_definitions>
+  <language processor="Nut" endian="big" size="16" variant="HP41" version="1.0"
+            slafile="nut.sla" processorspec="nut.pspec" id="Nut:BE:16:HP41">
+    <description>HP Nut (HP-41C, CV, CX and other Nut calculators), 10-bit words</description>
+    <compiler name="default" spec="nut.cspec" id="default"/>
+    <compiler name="all state visible" spec="nut_all.cspec" id="allstate"/>
+  </language>
+</language_definitions>

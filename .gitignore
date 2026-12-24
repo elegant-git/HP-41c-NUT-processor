@@ -1,0 +1,20 @@
+# ROM images and HP's listings: copyrighted, never commit them
+*.rom
+*.ROM
+*.bin
+*.BIN
+*.mod
+*.MOD
+*.pdf
+*.PDF
+
+# compiled by Ghidra
+*.sla
+
+# Ghidra projects
+*.gpr
+*.rep/
+*.lock
+*.lock~
+
+__pycache__/

@@ -1,2 +1,290 @@
-# HP-41c-NUT-processor
-Ghidra Modlue for the 
+# Nut: HP-41 processor module for Ghidra
+
+Disassembles and decompiles the machine code ("MCODE") in the ROMs of the HP-41C, CV and CX and their
+plug-in modules in [Ghidra](https://github.com/NationalSecurityAgency/ghidra). The processor is HP's Nut; the
+calculator was called Coconut inside HP.
+
+| ROM | What you get |
+|---|---|
+| **HP-41C/CV mainframe** (NUT0-NUT2) | 9,736 instructions in 708 functions, 634 of them with HP's own name; all calculator commands named from the ROM's function table |
+| **HP-41CX mainframe** (XNUT0-XNUT2) | The same, with the parts that HP changed for the CX taken into account |
+| **Extended functions** (revision 1A) | All 48 functions, and HP's labels carried over from the VASM listing of a later revision |
+| **Any other plug-in ROM** | Functions named from the ROM's own function table, user programs shown step by step, bank switching as overlays |
+
+A companion to [HP_Saturn_ROM](https://github.com/elegant-git/HP_Saturn_ROM), which does this for the HP48GX and
+HP-71B.
+
+No ROM images are included. You need dumps of your own calculator's ROMs.
+
+## What it looks like
+
+The listing uses HP's mnemonics, as in HP's VASM listings:
+
+```
+R^SUB    rom:14ed  04E       C=0      W
+         rom:14ee  270       DADD=C
+         rom:14ef  038       C=DATA
+         rom:14f0  0AE       AC EX    W
+         rom:14f1  078       C=REGN   1
+         rom:14f2  028       REGN=C   0
+         rom:14f3  0B8       C=REGN   2
+         ...
+```
+
+The decompiler's view of the stack commands. `R_SUB` is HP's `R^SUB`:
+
+```c
+void R_SUB(void)                    /* X<>Y
+                                       function code 71 */
+{
+  C = stk_T;                        void X<>Y(void)
+  stk_T = stk_Z;                    {
+  stk_Z = stk_Y;                      undefined8 uVar1;
+  stk_Y = stk_X;
+  A = stk_X;                          uVar1 = stk_X;
+  stk_X = C;                          C = stk_X;
+  return;                             stk_X = stk_Y;
+}                                     A = stk_Y;
+                                      stk_Y = uVar1;
+                                      NFRPR();
+                                      return;
+                                    }
+```
+
+`RDN` calls `RDNSUB`, which rolls the stack up twice and then runs on into the code of `R^SUB` for the third
+time. `%` subtracts 2 from the exponent of Y, then multiplies by X:
+
+```c
+void RDNSUB(void)                   /* %
+                                       function code 4C
+{                                      entered in decimal mode with N = stack X
+  R_SUB();                             and A = stack Y, both checked to be a number */
+  R_SUB();
+  C = stk_T;                        void PCT(void)
+  stk_T = stk_Z;                    {
+  stk_Z = stk_Y;                      A_x = bcd_sub(A_x,1,3);
+  stk_Y = stk_X;                      A_x = bcd_sub(A_x,1,3);
+  A = stk_X;                          C = N;
+  stk_X = C;                          MP2_10();
+  return;                             NFRX();
+}                                     return;
+                                    }
+```
+
+All of this is the decompiler's own output; only the line breaks in the comment of `%` were moved.
+
+## Requirements
+
+| | |
+|---|---|
+| **Ghidra 12.x** | [Ghidra releases](https://github.com/NationalSecurityAgency/ghidra/releases). Tested on 12.2. |
+| **JDK** | The version Ghidra asks for: 25 for Ghidra 12.2. |
+
+## Install
+
+1. Download [`ghidra_Nut.zip`](ghidra_Nut.zip). Do not unzip it.
+2. In Ghidra's project window choose **File > Install Extensions**, press **+**, select the zip, make sure
+   **Nut** is ticked, and restart Ghidra.
+   The zip is labelled for 12.2. Another 12.x version warns about that. Accept it, or edit the `version=` line
+   in `Nut/extension.properties` and run `python build.py`.
+
+Ghidra compiles the language the first time it is used, which takes a few seconds.
+
+Manual alternative: unzip and copy the `Nut` folder to `<ghidra>/Ghidra/Processors/`, then restart. Use one
+way or the other, not both.
+
+## Load the mainframe
+
+1. Put the three ROM files in one folder, with names that differ only in the page number: `NUT0.ROM`,
+   `NUT1.ROM`, `NUT2.ROM`, or `XNUT0.ROM` and so on for the CX.
+2. **File > Import File**, pick the file for page 0. Format **Raw Binary**, language **Nut**, compiler
+   **default**. Leave the base address at 0.
+3. Open it in the CodeBrowser and answer **No** to "analyze now?".
+4. **Window > Script Manager**, category **HP41**, run **HP41SetupROM.java**. It adds the files for pages 1 and 2
+   by itself, and takes a few seconds.
+5. Press **G** and go to a name (`X<>Y`, `R^SUB`, `NFRPU`) or an address (`14ED`).
+
+Addresses are the real Nut addresses, counted in words. Auto-analysis is not needed, and does no harm.
+
+**File format:** 16-bit words, high byte first, 8192 bytes for a 4K page. The setup checks the checksum of
+every page and tells you when it is wrong. `HP41AddModule.java` also reads files with the bytes swapped, and
+packed files of 5120 bytes a page.
+
+## Add a plug-in ROM
+
+Run **HP41AddModule.java** with the mainframe open. It asks for the file, the page and the bank, then runs the
+setup again.
+
+| ROM | Page | Bank |
+|---|---|---|
+| A module in a port | 8 to F, usually 8 | 1 |
+| Timer ROM | 5 | 1 |
+| Printer, HP-IL | 6, 7 | 1 |
+| HP-41CX extended functions | 3 | 1 |
+| Further banks of a switched ROM | the page they share | 2 to 4, become overlays |
+
+The Advantage Pac, for example, is three files: lower at page 8, upper bank 1 at page 9 and upper bank 2 at
+page 9, bank 2.
+
+A plug-in ROM can also be imported on its own (Raw Binary, base address 8000 for page 8, then
+HP41SetupROM.java), but the mainframe makes a big difference: names for its routines, and knowing what they
+do to the pointer.
+
+**Running the setup again rebuilds everything**: your own names and comments at code addresses are lost. So add
+all modules first.
+
+### Headless
+
+```
+analyzeHeadless <dir> <project> -import NUT0.ROM -processor Nut:BE:16:HP41 -loader BinaryLoader \
+    -noanalysis -postScript HP41AddModule.java /roms/EXTFN-1A.ROM 8
+```
+
+`HP41AddModule.java` takes `file page [bank]`, repeated for more files. For the mainframe alone use
+`-postScript HP41SetupROM.java`.
+
+## Reading the output
+
+### The stack and the status registers
+
+Data memory is the address space `regs`, one address for each 56-bit register. Chip 0 holds the user's stack
+and the system's own registers:
+
+| Address | Name | Use |
+|---|---|---|
+| 0-3 | `stk_T`, `stk_Z`, `stk_Y`, `stk_X` | The stack. X is register 3, T is register 0 |
+| 4 | `stk_L` | LAST X |
+| 5-8 | `alpha_M` ... `alpha_P` | The ALPHA register |
+| 9, 10 | `reg_Q`, `reg_append` | Scratch |
+| 11, 12 | `reg_a`, `reg_b` | Return stack and program counter |
+| 13 | `reg_c` | Statistics registers, R00 and `.END.` |
+| 14 | `reg_flags` | Flags 0-55 (HP's register d) |
+| 15 | `reg_e` | Key assignment map, line number |
+
+Look for cross references to `stk_X` to see every routine that touches X directly. Many arithmetic commands do
+not: before a command with function code 40-6F runs, the mainframe checks that X is a number and leaves it in
+the CPU register `N`. For codes 40-4F (`+`, `-`, `X<Y?` ...) it also leaves Y in `A`. The commands'
+comments say so. Their results go back to the stack in `NFRX` and its relatives.
+
+### CPU registers
+
+A, B, C, M and N have 14 digits, digit 0 on the right. In Ghidra each is 8 bytes, in two parts:
+
+| Name | Digits | HP's field |
+|---|---|---|
+| `C_x` | 2-0 | X (exponent; digit 2 alone is XS) |
+| `C_ms` | 13-3 | S (digit 13) and M (12-3) |
+| `C_adr` | 6-3 | The address that `CXISA`, `GOTOC` and `STK=C` use |
+| `C` | all | W |
+
+There are four zero bits above `C_x`, so digit 3 starts at bit 16. When a routine uses the whole register and a
+part of it, the decompiler writes the parts as `C._6_2_` (`C_x`) and `C._0_6_` (`C_ms`).
+
+`ST` holds the status bits S0-S7: `(ST & 4) != 0` is `?S2=1`. S8-S13 are separate.
+
+These registers are global variables in the decompiler, since Nut routines hand over everything in them. The
+pointers P and Q and the selected data address (`DADD`) are treated as local, so that not every `PT= 3` is shown.
+`in_P` or `extraout_P` means: the value it had on entry, or that the last call left. To see every assignment,
+choose the compiler **all state visible** when importing.
+
+### Pointer fields
+
+What `A=C WPT` does depends on the pointer. The setup follows the pointer through all routines and calls, and
+where the value is certain the decompiler shows plain expressions. Elsewhere you see `get_digit(A,P)` (field PT),
+`get_low_digits(A,P)` (WPT), `get_digits(A,P,Q)` (PQ) and their `set_` counterparts. "Certain" refers to the ROMs
+that are loaded: a module you have not loaded could call a mainframe routine with another pointer.
+
+### Decimal mode
+
+`bcd_add(x,y,n)` and `bcd_sub(x,y,n)` are n-digit decimal arithmetic, and `bcd_add_w`, `bcd_sub_w` the same for a whole
+register; `add_w`, `sub_w`, `shl_w` and `shr_w` are the hexadecimal versions and digit shifts. Which mode
+applies is followed like the pointer. A few routines are called in both modes; they are shown as hexadecimal, with
+the comment "adder mode differs between callers".
+
+### Carry, GOTO and GOSUB
+
+An instruction that does not set the carry clears it. So `GONC` after such an instruction always jumps, and HP's
+assembler wrote it as `GOTO`. The module does the same: `GOTO`, `GOSUB` and `GOLONG` always act, `GONC`, `GSUBNC` and
+`GOLNC` only appear where the carry can be set. A `GOC` where it cannot be set does nothing.
+
+### Calls with a twist
+
+| In the listing | What it is |
+|---|---|
+| `GOSUBR`, `GOLR` | Port-independent call and jump inside the same 1K, HP's `GOSUB GOSUB` and `GOSUB GOLONG` followed by `DEF`. Three words, shown as one instruction. `GOSUBRH`, `GOLRH` also set hexadecimal mode |
+| `GOSUB0`-`GOSUB3`, `GOL0`-`GOL3` | The same, to a given 1K of the page |
+| `C=A`, `A=B`, `B=C` | HP's two-word macros (`AC EX` + `A=C` and so on) |
+| `if (skip_return())` | The routine can return to the next word or to the one after it. `NEXT1` does that: the next word is for the backspace key |
+| Text after `GOSUB MESSL` | The message, shown as a comment |
+| A word after `GOSUB ERROR` | The address of the error message, with its text |
+| A call to `0x7...` | HP-IL ROM. The extended functions use it for mass storage; load it at page 7 to see more |
+
+Jumps to another routine appear as calls followed by `return`.
+
+### Display, timer and card reader
+
+`C=REGN` and `REGN=C` also talk to the peripheral that `PFAD=C` has selected. Where the display is selected they get
+HP's display mnemonics (`SRSABC`, `FLLDA`, `RABCL` ...) and read as `lcd_SRSABC(C)`. The same goes for the timer and
+the card reader. None of the ROMs tested here use the timer or card reader this way, so those two are untested.
+
+### User programs in ROM
+
+Programs in user language get one comment per step, such as `LBL "MEDIT"`, `XROM 22,46 MSIJ`, `GTO 05`, with the names of
+the functions of all loaded ROMs.
+
+## How it was checked
+
+- **Semantics:** 379 instruction words, every register, pointer, status and digit operation, were run in
+  Ghidra's emulator with random registers in 10,674 cases and compared with a separately written model that
+  works digit by digit. No differences. The test is [`Nut/dev/TestSemantics.java`](Nut/dev/TestSemantics.java).
+- **Against HP's listing:** the extended functions ROM (1A) was compared with a scanned VASM listing of a
+  later revision, as far as text recognition could read it. All 204 branches that could be compared go to the label that
+  HP names. No mnemonic disagreed: the ones the comparison could not match by itself were looked at one by one, and all
+  are misread characters or HP's macros. About 40% of the listing's lines could not be compared, because they were
+  unreadable or belong to code that differs between the revisions.
+- **Against a second decoder:** all instructions in all ROM sets were compared with an independent decoder.
+- **Labels:** the function names stored in the ROM agree with HP's labels at the addresses in its function table, and
+  every mainframe label tried as a starting point leads to valid code.
+- **Decompiler:** every function of each ROM set decompiles without failure.
+
+One correction to HP's instruction table: it gives octal 1044 as the base of `HPL=CH`. The listing assembles
+`HPL=CH 1` as 0144, so the base is 0044, and the module uses that.
+
+## Known limits
+
+- The return stack has four levels; that the fifth push loses the oldest address is not modelled.
+- Known processor bugs, such as the pointer set to 13 right before `G=C`, are not modelled.
+- Second banks have no function table. Code in them is found from the port-independent calls in the bank and
+  from HP's conventions, so some of it stays undefined: in the Advantage about 40% of the second bank is
+  disassembled. Press **D** at an address to go on by hand.
+- The bank that is active is not tracked: calls from other pages go to bank 1.
+- For the Advantage, the adder mode is known for only about half of the arithmetic instructions, because most
+  of its entry points are reached through its own bank switching code. Unknown is shown as hexadecimal.
+- The mainframe labels are for the C and CV. In the CX, labels inside changed code are left out unless something
+  still goes there. The CX's own additions have no HP names.
+- The main loop is one large piece of code that many routines run into. Functions there (`NFRPU`, `WKUP20`,
+  `NOPRT`) decompile to several hundred lines, partly the same.
+- HP's names contain characters that C does not allow; the decompiler shows some of them as `_` (`R^SUB` becomes `R_SUB`).
+- Tested without a window, on Linux. The extension was installed with Ghidra's own installer code.
+
+## Files
+
+| | |
+|---|---|
+| `ghidra_Nut.zip` | The extension to install, made by `build.py` |
+| `Nut/data/languages` | The processor description. `nut.slaspec` is the main file; the two `.sinc` files are generated |
+| `Nut/data/labels` | HP's labels, with their own licence |
+| `Nut/ghidra_scripts` | `HP41SetupROM.java`, `HP41AddModule.java` |
+| `Nut/dev` | The generators for the `.sinc` and `.cspec` files, and the semantics test |
+
+After a change to the generators: `python Nut/dev/gen_fields.py`, `python Nut/dev/gen_slaspec_tables.py`,
+`python Nut/dev/mkcspec.py`, then `python build.py`.
+
+## Licence and credits
+
+MIT, see [LICENSE](LICENSE). The label tables in `Nut/data/labels` are under the GPL, version 2 or later. They are mostly
+the work of Meindert Kuipers ([ROMHandler](https://github.com/mjakuipers/ROMHandler)), Warren Furlow and Doug Wilder.
+[THIRD_PARTY.md](THIRD_PARTY.md) has the details.
+
+HP and HP-41 are names of their respective owner. This project is not affiliated with HP, the NSA or the Ghidra
+project.

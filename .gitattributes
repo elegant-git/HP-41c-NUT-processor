@@ -1,0 +1,4 @@
+* text=auto
+Nut/data/labels/SYSTEMLABELS.TXT -text
+*.zip binary
+*.png binary
