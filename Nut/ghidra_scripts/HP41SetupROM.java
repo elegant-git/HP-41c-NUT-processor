@@ -1201,6 +1201,10 @@ public class HP41SetupROM extends GhidraScript {
 
 	// ------------------------------------------------------------------ main
 
+	/** or Ghidra's analysis starts on the changes in the background and makes functions of its own */
+	@Override
+	public AnalysisMode getScriptAnalysisMode() { return AnalysisMode.DISABLED; }
+
 	@Override
 	public void run() throws Exception {
 		if (currentProgram == null || !currentProgram.getLanguageID().getIdAsString().startsWith("Nut:")) {
@@ -1561,6 +1565,10 @@ public class HP41SetupROM extends GhidraScript {
 		for (int p = 0; p < 64; p++) if (img[p] != null) all.add(at(p << 12), at((p << 12) + 0xfff).add(1));
 
 		monitor.setMessage("Clearing");
+		// all functions, also those from Ghidra's analysis: one that is left makes the new ones that it overlaps fail
+		List<Address> old = new ArrayList<>();
+		for (Function f : fm.getFunctions(all, true)) old.add(f.getEntryPoint());
+		for (Address a : old) fm.removeFunction(a);
 		for (AddressRange r : all) {
 			clearListing(r.getMinAddress(), r.getMaxAddress());
 			currentProgram.getProgramContext().remove(r.getMinAddress(), r.getMaxAddress(), reg("contextreg"));

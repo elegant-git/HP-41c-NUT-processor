@@ -21,6 +21,10 @@ import ghidra.program.model.mem.*;
 
 public class HP41AddModule extends GhidraScript {
 
+	/** or Ghidra's analysis starts on the changes in the background and makes functions of its own */
+	@Override
+	public AnalysisMode getScriptAnalysisMode() { return AnalysisMode.DISABLED; }
+
 	@Override
 	public void run() throws Exception {
 		if (currentProgram == null || !currentProgram.getLanguageID().getIdAsString().startsWith("Nut:")) {

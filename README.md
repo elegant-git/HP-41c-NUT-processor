@@ -383,6 +383,8 @@ One correction to HP's instruction table: it gives octal 1044 as the base of `HP
   from HP's conventions, so some of it stays undefined: in the Advantage about 40% of the second bank is
   disassembled. Press **D** at an address to go on by hand.
 - The bank that is active is not tracked: calls from other pages go to bank 1.
+- A name such as `func_0x3115` in the decompiler is a call to a page that is not loaded. In the CX these are mostly in page 3,
+  its own extended functions ROM: add that with `HP41AddModule.java`.
 - The adder mode is unknown for a few percent of the arithmetic instructions. Unknown is shown as hexadecimal.
 - A mainframe routine is shown in the adder mode that the mainframe uses it in. Where a module calls it in the other
   mode, its comment says so.
