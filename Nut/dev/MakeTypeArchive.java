@@ -24,6 +24,10 @@ public class MakeTypeArchive extends GhidraScript {
 		u.add(UnsignedInteger6DataType.dataType, "ms", "digits 13-3: sign and mantissa");
 		u.add(f, "f", "all 14 digits too, with field X by name");
 		DataType r = m.addDataType(u, null);
+		StructureDataType s = new StructureDataType(c, "nutstatus", 0, m);
+		s.setPackingEnabled(true);
+		for (int k = 7; k >= 0; k--) s.addBitField(ByteDataType.dataType, 1, "S" + k, null);
+		m.addDataType(s, null);
 		for (String n : "hpnum hpsignexp hpmantissa hpval hpreg memaddr".split(" ")) m.addDataType(new TypedefDataType(c, n, r, m), null);
 		for (String n : "datareg alpha7 hpflags".split(" ")) m.addDataType(new TypedefDataType(c, n, UnsignedLongLongDataType.dataType, m), null);
 		for (String n : "regaddr bin12 hpbyte".split(" ")) m.addDataType(new TypedefDataType(c, n, UnsignedShortDataType.dataType, m), null);

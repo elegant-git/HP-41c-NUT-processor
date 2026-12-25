@@ -212,8 +212,16 @@ A plug-in ROM can also be imported on its own (Raw Binary, base address 8000 for
 HP41SetupROM.java), but the mainframe makes a big difference: names for its routines, and knowing what they
 do to the pointer.
 
-**Running the setup again rebuilds everything**: your own names and comments at code addresses are lost. So add
-all modules first.
+### Your own names and comments
+
+You can run the setup again at any time, for example after adding a module. It rebuilds everything and then puts back what
+is yours: names, comments of every kind, signatures from **Edit Function**, renamed or retyped local variables, and code
+(**D**) or data that you defined where the setup had none. The last line in the console says how much that was, and names
+anything it could not keep. Not kept: labels, comments and functions that you *deleted* come back, and so do changed
+references, flow overrides and equates.
+
+If you changed a comment of the setup, your version stays. To get HP's name back, delete yours and run the setup again.
+In a program from a version before December 25, 2026, code and data that you defined yourself are not kept the first time.
 
 ### Headless
 
@@ -270,7 +278,27 @@ Each register is a variable of the type `nutreg`, a union in the Data Type Manag
 - `::C` is the register itself, in a routine where the decompiler also made a local copy called `C` to pass to a call.
 - A name such as `C_x` in a signature is a parameter that uses only that part.
 
-`ST` holds the status bits S0-S7: `(ST & 4) != 0` is `?S2=1`. S8-S13 are separate.
+`ST` holds the status bits S0-S7, as fields: `if (ST.S2 != 0)` is `?S2=1`, and `ST.S2 = 1` is `S2= 1`. S8-S13 are separate.
+Four of them always mean the same:
+
+| Bit | Meaning when set |
+|---|---|
+| `S10_ROM` | The program pointer is in ROM |
+| `S11_push` | Stack lift is enabled |
+| `S12_private` | The program is private |
+| `S13_running` | A program is running |
+
+S0-S7 are reused all the time. Often they hold eight of the 56 user and system flags, which are in register 14: after
+`C=REGN 14`, `ST=C` it is flags 48-55 (HP's status set 0), and with an `RCR` between them other flags. The setup follows that, and
+says so before the instruction, in the listing and in the decompiler:
+
+```c
+/* S7 = flag 48, ALPHA mode */
+```
+
+It does so only where it can prove it, for about a fifth of the places in the mainframe. Without such a comment the bit may
+be a flag or something private to the routine. A routine that sets a bit without storing `ST` back only borrows it, and gets no comment.
+Where the selected chip is unknown, register 14 is taken to be that of chip 0.
 
 These registers are global variables in the decompiler, since Nut routines hand over everything in them. The
 pointers P and Q and the selected data address (`DADD`) are treated as local, so that not every `PT= 3` is shown.
@@ -298,6 +326,7 @@ its register, so the body reads as before and every call shows what is passed: `
 | `hpreg` | Used, but the use does not tell what it is |
 | `alpha7`, `hpflags`, `datareg` | The ALPHA registers, the flags register, and the other named data registers |
 | `nutreg` | A CPU register, whole or in parts. The types above for whole registers are based on it |
+| `nutstatus` | The status bits S0-S7 |
 
 - The evidence is the comment of each parameter (**Edit Function**, or hover over it): `digits 3-0: binary arithmetic, data address`.
 - Inputs that are not in the signature are in the routine's comment: `also reads: status S5; P = 3; chip 0 selected`.
@@ -306,7 +335,7 @@ its register, so the body reads as before and every call shows what is passed: `
 - Where one digit is used both as a number and as an address, the console and the parameter comment say so.
 - The types are in the Data Type Manager under **HP41**, and in the archive **hp41** for other programs.
 
-If you know better, change the signature with **Edit Function**. Running the setup again undoes that.
+If you know better, change the signature with **Edit Function**. The setup keeps it.
 
 ### Pointer fields
 
@@ -390,7 +419,7 @@ One correction to HP's instruction table: it gives octal 1044 as the base of `HP
   mode, its comment says so.
 - Types are inferred. More than a third of the inputs only get the general type `hpreg`, and inputs that matter only on a rare
   path are listed like any other.
-- A, B, C, M and N are memory to Ghidra, so its register windows and register search do not know them.
+- A, B, C, M, N and ST are memory to Ghidra, so its register windows and register search do not know them.
 - The mainframe labels are for the C and CV. In the CX, labels inside changed code are left out unless something
   still goes there. The CX's own additions have no HP names.
 - The main loop is one large piece of code that many routines run into. Functions there (`NFRPU`, `WKUP20`,

@@ -233,8 +233,8 @@ public class TestSemantics extends GhidraScript {
 				emu.writeMemory(at, new byte[] { (byte) (w >> 8), (byte) w, 0, 0, 0, 0 });
 				ctx.set(z.dec, z.qs, known && ptr ? z.pt() : 15);
 				put("A", z.a); put("B", z.b); put("C", z.c); put("M", z.m); put("N", z.n);
-				emu.writeRegister("G", z.g); emu.writeRegister("ST", z.st); emu.writeRegister("FO", z.fo); emu.writeRegister("P", z.p); emu.writeRegister("Q", z.q);
-				for (int i = 8; i < 14; i++) emu.writeRegister("S" + i, z.s[i]);
+				emu.writeRegister("G", z.g); emu.writeMemoryValue(cpu("ST"), 1, z.st); emu.writeRegister("FO", z.fo); emu.writeRegister("P", z.p); emu.writeRegister("Q", z.q);
+				for (int i = 8; i < 14; i++) emu.writeRegister(status(i), z.s[i]);
 				emu.writeRegister("CARRY", 0);
 				emu.setContextRegister(ctx.value());
 				emu.writeRegister(emu.getPCRegister(), at.getAddressableWordOffset());
@@ -245,7 +245,7 @@ public class TestSemantics extends GhidraScript {
 				M r = new M();
 				r.a = dig(reg("A")); r.b = dig(reg("B")); r.c = dig(reg("C")); r.m = dig(reg("M")); r.n = dig(reg("N"));
 				r.g = (int) reg("G"); r.st = (int) reg("ST"); r.fo = (int) reg("FO"); r.p = (int) reg("P"); r.q = (int) reg("Q"); r.cy = reg("CARRY") != 0;
-				for (int i = 8; i < 14; i++) r.s[i] = (int) reg("S" + i);
+				for (int i = 8; i < 14; i++) r.s[i] = (int) reg(status(i));
 				boolean clean = true;		// the padding must stay zero
 				for (String n : new String[] { "A", "B", "C", "M", "N" }) if ((reg(n) & 0xf00000000000f000L) != 0) clean = false;
 				if (!clean || !show(r).equals(show(z))) {
@@ -271,13 +271,15 @@ public class TestSemantics extends GhidraScript {
 		RegisterValue value() { return v; }
 	}
 
+	static String status(int i) { return i < 10 ? "S" + i : new String[] { "S10_ROM", "S11_push", "S12_private", "S13_running" }[i - 10]; }
+
 	/** A, B, C, M and N are in the space cpu, the rest are registers */
 	Address cpu(String n) {
-		int k = "ABCMN".indexOf(n);
-		return n.length() > 1 || k < 0 ? null : currentProgram.getAddressFactory().getAddressSpace("cpu").getAddressInThisSpaceOnly(8 * k + 8);
+		int k = n.equals("ST") ? 5 : "ABCMN".indexOf(n);
+		return n.length() > 1 && k != 5 || k < 0 ? null : currentProgram.getAddressFactory().getAddressSpace("cpu").getAddressInThisSpaceOnly(8 * k + 8);
 	}
 	void put(String n, int[] d) { emu.writeMemoryValue(cpu(n), 8, val(d)); }
-	long reg(String n) { return cpu(n) == null ? emu.readRegister(n).longValue() : new BigInteger(1, emu.readMemory(cpu(n), 8)).longValue(); }
+	long reg(String n) { return cpu(n) == null ? emu.readRegister(n).longValue() : new BigInteger(1, emu.readMemory(cpu(n), n.equals("ST") ? 1 : 8)).longValue(); }
 
 	M random() {
 		M z = new M();

@@ -22,9 +22,10 @@
     <symbol name="C" address="cpu:18"/>
     <symbol name="M" address="cpu:20"/>
     <symbol name="N" address="cpu:28"/>
+    <symbol name="ST" address="cpu:30"/>
   </default_symbols>
   <default_memory_blocks>
     <memory_block name="REGS" start_address="regs:0" length="0x2000" initialized="false"/>
-    <memory_block name="CPU" start_address="cpu:8" length="0x28" initialized="false"/>
+    <memory_block name="CPU" start_address="cpu:8" length="0x29" initialized="false"/>
   </default_memory_blocks>
 </processor_spec>

@@ -2,7 +2,7 @@
 // the adder mode and the selected chip through all routines, then disassembles, names and comments.
 //
 // Run it after importing NUT0.ROM (it offers to add NUT1 and NUT2) and again after adding modules.
-// It rebuilds everything, so names and comments that you made at code addresses are lost.
+// It rebuilds everything, but puts back your own names, comments, signatures, code and data (class Keep).
 //
 // SPDX-License-Identifier: MIT
 //@category HP41
@@ -29,6 +29,7 @@ import ghidra.program.model.mem.*;
 import ghidra.program.model.pcode.HighFunctionDBUtil;
 import ghidra.program.model.pcode.JumpTable;
 import ghidra.program.model.symbol.*;
+import ghidra.program.model.util.*;
 
 public class HP41SetupROM extends GhidraScript {
 
@@ -306,7 +307,8 @@ public class HP41SetupROM extends GhidraScript {
 
 	// ------------------------------------------------------------------ state analysis
 
-	static final int DEC = 0, SEL = 1, P = 2, Q = 3, DADD = 4, PF = 5, CX = 6, NS = 7;
+	static final int DEC = 0, SEL = 1, P = 2, Q = 3, DADD = 4, PF = 5, CX = 6,
+		CR = 7, CL = 8, SF = 9, NS = 17;		// flags: see flags()
 	static final int BOT = -9, TOP = -1, ENTRY = -3;	// ENTRY: whatever it was when the routine was entered
 
 	/** OR - c: either the value on entry or c, depending on the path taken */
@@ -331,8 +333,95 @@ public class HP41SetupROM extends GhidraScript {
 
 	static int[] fill(int v) { int[] s = new int[NS]; Arrays.fill(s, v); return s; }
 
+	static final String[] FLAG = {
+		"", "", "", "", "", "", "", "", "", "", "", "automatic execution", "double wide print", "lower case print", "card overwrite", "HP-IL printer mode", "HP-IL printer mode", "incomplete record", "", "", "",
+		"printer enable", "numeric input", "ALPHA input", "range error ignore", "error ignore", "audio enable", "USER mode", "decimal point", "digit grouping",
+		"catalog", "date format DMY", "manual I/O", "", "", "", "number of digits", "number of digits", "number of digits", "number of digits", "FIX", "ENG", "GRAD", "RAD",
+		"continuous on", "data entry", "partial key sequence", "shift", "ALPHA mode", "low battery", "message", "SST", "PRGM mode", "I/O", "pause", "printer exists" };
+
+	/**
+	 * Follows the user and system flags, register 14, through C into ST.  CR: C is register 14, rotated right by that many digits;
+	 * CL: digits 1-0 of C are digits CL+1 and CL of register 14; SF+n: the same for bit Sn.  HP calls 0, flags 48-55, status set 0.
+	 * A bit that is changed is still the flag if ST then goes back to register 14.  Otherwise the routine only borrows the bit.
+	 */
+	void flags(Ins i, int[] s) {
+		int w = i.w;
+		if (i.perif) { s[CR] = s[CL] = TOP; return; }
+		if ((w & 3) == 2) {
+			int op = w >> 5, f = w >> 2 & 7;
+			if (!(op == 2 || op >= 5 && op <= 7 || op >= 15 && op <= 21 || op == 30)) return;
+			s[CR] = TOP;
+			if (f < 5) s[CL] = TOP;			// not in M, S and XS
+			return;
+		}
+		if ((w & 3) != 0) return;
+		int l = w >> 2 & 15, v = w >> 6;
+		boolean chip0 = s[DADD] < 0 || (s[DADD] & 0x3f0) == 0;		// unknown counts as chip 0, as HP's own code has it nearly always
+		if (w == 0x3b8 && chip0 || w == 0x038 && s[DADD] == 14) { s[CR] = s[CL] = 0; return; }
+		if (l == 15 && w != 0x3fc && DIGIT[v] > 0) {
+			int d = DIGIT[v];
+			boolean clean = s[CR] >= 0 && s[CL] == s[CR];
+			s[CL] = s[CR] >= 0 && (clean || d >= 2 && d <= 12) ? (s[CR] + d) % 14 : TOP;
+			s[CR] = clean ? (s[CR] + d) % 14 : TOP;
+			return;
+		}
+		if (w == 0x358) { setStatus(s, s[CL]); return; }			// ST=C
+		if (w == 0x398) { s[CL] = status(s); return; }			// C=ST
+		if (w == 0x3d8) { int t = s[CL]; s[CL] = status(s); setStatus(s, t); return; }	// CST EX
+		if (w == 0x3c4 || w == 0x298 || w == 0x2d8) { setStatus(s, TOP); return; }	// CLR ST, SB=F, FEXSB
+		if ((l == 1 || l == 2) && v != 15 && DIGIT[v] < 8 && !savesStatus(i)) s[SF + DIGIT[v]] = TOP;
+		if (w == 0x270 || w == 0x3f0 || w == 0x2f0 || w == 0x170 || w == 0x158 || w == 0x070 || w == 0x058 || w == 0x260 || w == 0x2a0 || w == 0x0a0 || w == 0x0e0 || w == 0x258
+			|| w == 0x3e0 || w == 0x360 || w == 0x3a0 || w == 0x020 || l == 1 || l == 2 || l == 3 || l == 5 || l == 7 || l == 10 || l == 11 || w == 0) return;		// C stays as it is
+		s[CR] = s[CL] = TOP;
+	}
+
+	static void setStatus(int[] s, int v) { for (int k = 0; k < 8; k++) s[SF + k] = v; }
+
+	static int status(int[] s) { for (int k = 1; k < 8; k++) if (s[SF + k] != s[SF]) return TOP; return s[SF]; }
+
+	Map<Integer, Boolean> saves = new HashMap<>();
+
+	/** does ST go from here to register 14: C=ST or CST EX, then REGN=C 14, before something else gets into ST or C */
+	boolean savesStatus(Ins i) {
+		Boolean known = saves.get(i.a);
+		if (known != null) return known;
+		ArrayDeque<int[]> q = new ArrayDeque<>();
+		Set<Integer> seen = new HashSet<>();
+		q.add(new int[] { i.a + i.n, 0 });
+		boolean yes = false;
+		while (!q.isEmpty() && !yes && seen.size() < 400) {
+			int[] e = q.poll();
+			int a = e[0], inC = e[1];
+			Ins j = code.get(a);
+			if (j == null || !seen.add(a * 2 + inC)) continue;
+			int l = j.w >> 2 & 15;
+			if (!j.perif && (j.w & 3) == 0 && j.n == 1) {
+				if (inC == 1 && j.w == 0x3a8) { yes = true; break; }
+				if (inC == 0 && (j.w == 0x398 || j.w == 0x3d8)) inC = 1;
+				else if (inC == 0 && (j.w == 0x358 || j.w == 0x3c4 || j.w == 0x298 || j.w == 0x2d8)) continue;
+				else if (inC == 1 && (l == 14 || j.w == 0x038 || j.w == 0x198 || j.w == 0x0b0 || j.w == 0x1b0 || j.w == 0x1a0)) continue;
+			}
+			if (j.kind == J || j.kind == CJ || j.kind == C || j.kind == CC) q.add(new int[] { j.tgt, inC });
+			if (j.kind != J && j.kind != R && j.kind != X) q.add(new int[] { j.stop >= 0 ? j.stop : a + j.n, inC });
+		}
+		saves.put(i.a, yes);
+		return yes;
+	}
+
+	/** what a status instruction means if ST holds flags */
+	String flagNote(int a) {
+		Ins i = code.get(a);
+		int[] s = state.get(a);
+		int l = i.w >> 2 & 15, n = DIGIT[i.w >> 6];
+		if (i.perif || i.n != 1 || s == null || (i.w & 3) != 0 || l < 1 || l > 3 || i.w >> 6 == 15 || n < 0 || n > 7 || s[SF + n] < 0 || s[SF + n] > 12) return null;
+		if (l < 3 && !savesStatus(i)) return null;
+		int f = 55 - 4 * s[SF + n] - n;
+		return "S" + n + " = flag " + f + (f < 0 ? null : FLAG[f].isEmpty() ? "" : ", " + FLAG[f]);
+	}
+
 	/** effect of one instruction (calls excepted) on the state */
 	void step(Ins i, int[] s) {
+		flags(i, s);
 		int w = i.w;
 		if (i.perif) return;
 		if ((w & 3) == 2) {
@@ -843,7 +932,7 @@ public class HP41SetupROM extends GhidraScript {
 		Map<String, DataType> type = new HashMap<>();
 
 		/** the data types, in the category HP41 */
-		void types() {
+		void types() throws Exception {
 			DataTypeManager m = currentProgram.getDataTypeManager();
 			CategoryPath c = new CategoryPath("/HP41");
 			// a register: whole or in parts.  The struct must not name ms as well, or the decompiler splits stores in two
@@ -855,6 +944,10 @@ public class HP41SetupROM extends GhidraScript {
 			u.add(f, "f", "all 14 digits too, with field X by name");
 			DataType r = m.addDataType(u, DataTypeConflictHandler.REPLACE_HANDLER);
 			type.put("nutreg", r);
+			StructureDataType s = new StructureDataType(c, "nutstatus", 0, m);
+			s.setPackingEnabled(true);
+			for (int k = 7; k >= 0; k--) s.addBitField(ByteDataType.dataType, 1, "S" + k, null);
+			type.put("nutstatus", m.addDataType(s, DataTypeConflictHandler.REPLACE_HANDLER));
 			Object[][] t = { { r, "hpnum", "hpsignexp", "hpmantissa", "hpval", "hpreg", "memaddr" },
 				{ UnsignedLongLongDataType.dataType, "datareg", "alpha7", "hpflags" },
 				{ UnsignedShortDataType.dataType, "regaddr", "bin12", "hpbyte" }, { ByteDataType.dataType, "lcdchar", "ptrdigit" } };
@@ -1211,6 +1304,8 @@ public class HP41SetupROM extends GhidraScript {
 			popup("Open a program with the language Nut first (File > Import File, Raw Binary, language Nut, base address 0).");
 			return;
 		}
+		Keep keep = new Keep();
+		keep.save();
 		nameImported();
 		removeAbsent(currentProgram, -1);
 		addSiblings();
@@ -1248,6 +1343,7 @@ public class HP41SetupROM extends GhidraScript {
 				}
 				else names.put(a, romNameLength(a));
 				int[] e = function.clone();
+				if (f < 0x10) setStatus(e, 0);
 				if (f >= 0x40 && f < 0x70) e[DEC] = 1;		// the dispatcher at XROW4, XROW6 does SETDEC for these
 				roots.put(a, e);
 				plate.putIfAbsent(a, String.format("%s\nfunction code %02X", n, f) + (f < 0x40 || f >= 0x70 ? "" :
@@ -1345,7 +1441,9 @@ public class HP41SetupROM extends GhidraScript {
 		}
 
 		apply(owner, plate, names, arrays, eol, dataRef, user);
+		keep.restore();
 		report(own, seeds, skipped);
+		println(keep.report);
 	}
 
 	String message(int a, int e) {
@@ -1392,7 +1490,9 @@ public class HP41SetupROM extends GhidraScript {
 			else {
 				s = romName(a);
 				if (s == null) s = String.format("XROM_%02d_%02d", id, k); else names.put(a, romNameLength(a));
-				roots.put(a, function.clone());
+				int[] e = function.clone();
+				setStatus(e, 0);		// 0FBF, 24C0 and 2FBD load flags 48-55 into ST before they jump to the function
+				roots.put(a, e);
 				plate.put(a, String.format("%s\nXROM %02d,%02d", s, id, k));
 				found++;
 			}
@@ -1539,17 +1639,20 @@ public class HP41SetupROM extends GhidraScript {
 		return new VariableStorage(currentProgram, cpu(k).add(n.endsWith("_adr") ? 4 : 6), 2);		// digits 6-3 or 2-0
 	}
 
-	/** gives A, B, C, M and N their name and type */
+	/** gives A, B, C, M, N and ST their name and type */
 	void cpu(SymbolTable st) throws Exception {
-		if (currentProgram.getMemory().getBlock(cpu(0)) == null) currentProgram.getMemory().createUninitializedBlock("CPU", cpu(0), 8 * CPU.length(), false);
+		MemoryBlock b = currentProgram.getMemory().getBlock(cpu(0));
+		if (b != null && b.getSize() < 8 * CPU.length() + 1) { currentProgram.getMemory().removeBlock(b, monitor); b = null; }		// older version, without ST
+		if (b == null) currentProgram.getMemory().createUninitializedBlock("CPU", cpu(0), 8 * CPU.length() + 1, false);
 		// what is not writable is constant to the decompiler
 		currentProgram.getMemory().getBlock(cpu(0)).setWrite(true);
 		Listing lst = currentProgram.getListing();
-		for (int k = 0; k < CPU.length(); k++) {
+		for (int k = 0; k <= CPU.length(); k++) {
 			Address a = cpu(k);
-			lst.clearCodeUnits(a, a.add(7), false);
-			lst.createData(a, inputs.type.get("nutreg"));
-			if (st.getPrimarySymbol(a) == null || st.getPrimarySymbol(a).getSource() == SourceType.DEFAULT) st.createLabel(a, CPU.substring(k, k + 1), SourceType.IMPORTED);
+			boolean status = k == CPU.length();
+			lst.clearCodeUnits(a, a.add(status ? 0 : 7), false);
+			lst.createData(a, inputs.type.get(status ? "nutstatus" : "nutreg"));
+			if (st.getPrimarySymbol(a) == null || st.getPrimarySymbol(a).getSource() == SourceType.DEFAULT) st.createLabel(a, status ? "ST" : CPU.substring(k, k + 1), SourceType.IMPORTED);
 		}
 	}
 
@@ -1575,6 +1678,15 @@ public class HP41SetupROM extends GhidraScript {
 			rm.removeAllReferencesFrom(r.getMinAddress(), r.getMaxAddress());
 		}
 		for (Symbol s : st.getSymbols(all, SymbolType.LABEL, true)) if (s.getSource() != SourceType.DEFAULT) s.delete();
+
+		int flagged = 0, statusOps = 0;
+		for (Ins i : code.values()) {
+			int l = i.w >> 2 & 15;
+			if (!i.perif && i.n == 1 && (i.w & 3) == 0 && l >= 1 && l <= 3 && i.w >> 6 != 15 && DIGIT[i.w >> 6] < 8) statusOps++;
+			String n = flagNote(i.a);
+			if (n != null) { flagged++; pre.put(i.a, n); }
+		}
+		println(String.format("Status bits S0-S7 known to be a user or system flag: %d of %d places", flagged, statusOps));
 
 		inputs.types();
 		registers(st);
@@ -1712,6 +1824,8 @@ public class HP41SetupROM extends GhidraScript {
 		}
 
 		for (Map.Entry<Integer, String> c : plate.entrySet()) { CodeUnit u = lst.getCodeUnitContaining(at(c.getKey())); if (u != null) u.setComment(CommentType.PLATE, c.getValue()); }
+		// before the line: the decompiler shows these
+		for (Map.Entry<Integer, String> c : pre.entrySet()) { CodeUnit u = lst.getCodeUnitAt(at(c.getKey())); if (u != null) u.setComment(CommentType.PRE, c.getValue()); }
 		for (Map.Entry<Integer, String> c : eol.entrySet()) {
 			if (c.getValue() == null || word(c.getKey()) < 0) continue;
 			CodeUnit u = lst.getCodeUnitContaining(at(c.getKey()));
@@ -1731,6 +1845,7 @@ public class HP41SetupROM extends GhidraScript {
 	}
 
 	Inputs inputs;
+	Map<Integer, String> pre = new TreeMap<>();
 	Map<Integer, AddressSet> bodyOf = new HashMap<>();
 	int[] stat = new int[8];
 	int functions, tails, userSteps, inside;
@@ -1783,6 +1898,207 @@ public class HP41SetupROM extends GhidraScript {
 			if (d == null || d.getDataType() instanceof Undefined8DataType || d.getDataType().getCategoryPath().equals(new CategoryPath("/HP41"))) { lst.clearCodeUnits(a, a.add(7), false); lst.createData(a, t); }
 			if (st.getPrimarySymbol(a) == null || st.getPrimarySymbol(a).getSource() == SourceType.DEFAULT) st.createLabel(a, STATUS[k], SourceType.IMPORTED);
 			lst.getCodeUnitAt(a).setComment(CommentType.EOL, STATUSNOTE[k]);
+		}
+	}
+
+	/**
+	 * What the user has added.  Names, signatures and variables are marked by Ghidra as the user's.  Comments, code and
+	 * data are not, so the setup leaves a record of its own in the program and everything else must be the user's.
+	 */
+	class Keep {
+		static final String COMMENTS = "HP41 setup comments", UNITS = "HP41 setup code and data";
+		String report;
+
+		class Name { String name; boolean primary, function, only; }
+		class Var { String name, comment; DataType type; VariableStorage at; int first; }
+		class Sign { Var ret; List<Var> params = new ArrayList<>(); boolean custom, varargs; String conv; }
+		class Unit { int length; RegisterValue context; DataType type; }
+
+		Map<Address, List<Name>> names = new TreeMap<>();
+		Map<Address, Map<CommentType, String>> comments = new TreeMap<>();
+		Map<Address, Sign> signs = new TreeMap<>();
+		Map<Address, List<Var>> locals = new TreeMap<>();
+		Map<Address, Unit> units = new TreeMap<>();
+		boolean recorded;
+
+		Listing lst() { return currentProgram.getListing(); }
+
+		/** Ghidra keeps overrides of calls and jumps as names in a namespace "override" */
+		boolean override(Symbol s) {
+			for (Namespace n = s.getParentNamespace(); n != null && !n.isGlobal(); n = n.getParentNamespace()) if (n.getName().equals("override")) return true;
+			return false;
+		}
+
+		Var var(Variable v, DataType t) {
+			Var r = new Var();
+			r.name = v.getName(); r.comment = v.getComment(); r.type = t; r.at = v.getVariableStorage(); r.first = v.getFirstUseOffset();
+			return r;
+		}
+
+		void save() throws Exception {
+			monitor.setMessage("Saving your names and comments");
+			AddressSetView mem = currentProgram.getMemory();
+			SymbolTable st = currentProgram.getSymbolTable();
+			for (Symbol s : st.getSymbolIterator()) {
+				if (s.getSource() != SourceType.USER_DEFINED || !mem.contains(s.getAddress())) continue;
+				if (s.getSymbolType() != SymbolType.LABEL && s.getSymbolType() != SymbolType.FUNCTION || override(s)) continue;
+				Name n = new Name();
+				n.name = s.getName(); n.primary = s.isPrimary(); n.function = s.getSymbolType() == SymbolType.FUNCTION;
+				n.only = true;
+				for (Symbol o : st.getSymbols(s.getAddress())) if (o.getSource() != SourceType.USER_DEFINED && o.getSource() != SourceType.DEFAULT) n.only = false;
+				names.computeIfAbsent(s.getAddress(), z -> new ArrayList<>()).add(n);
+			}
+			StringPropertyMap old = currentProgram.getUsrPropertyManager().getStringPropertyMap(COMMENTS);
+			AddressSetPropertyMap done = currentProgram.getAddressSetPropertyMap(UNITS);
+			recorded = old != null && done != null;
+			for (Address a : (Iterable<Address>) () -> lst().getCommentAddressIterator(mem, true)) {
+				String was = recorded ? old.getString(a) : null;
+				for (CommentType t : CommentType.values()) {
+					String c = lst().getComment(t, a);
+					if (c != null && (was == null || !was.contains(mark(t, c)))) comments.computeIfAbsent(a, z -> new EnumMap<>(CommentType.class)).put(t, c);
+				}
+			}
+			for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
+				if (f.getSignatureSource() == SourceType.USER_DEFINED) {
+					Sign g = new Sign();
+					g.ret = var(f.getReturn(), f.getReturn().getFormalDataType());
+					for (Parameter q : f.getParameters()) if (!q.isAutoParameter()) g.params.add(var(q, q.getFormalDataType()));
+					g.custom = f.hasCustomVariableStorage(); g.varargs = f.hasVarArgs(); g.conv = f.getCallingConventionName();
+					signs.put(f.getEntryPoint(), g);
+				}
+				for (Variable v : f.getLocalVariables()) if (v.getSource() == SourceType.USER_DEFINED) locals.computeIfAbsent(f.getEntryPoint(), z -> new ArrayList<>()).add(var(v, v.getDataType()));
+			}
+			if (!recorded) return;
+			AddressSet other = new AddressSet();
+			for (MemoryBlock b : currentProgram.getMemory().getBlocks()) if (b.isInitialized()) other.add(b.getStart(), b.getEnd());
+			other.delete(done.getAddressSet());
+			for (CodeUnit u : lst().getCodeUnits(other, true)) {
+				if (u instanceof Data && !((Data) u).isDefined()) continue;
+				Unit n = new Unit();
+				n.length = u.getLength();
+				if (u instanceof Data) n.type = ((Data) u).getDataType();
+				else n.context = currentProgram.getProgramContext().getRegisterValue(reg("contextreg"), u.getMinAddress());
+				units.put(u.getMinAddress(), n);
+			}
+		}
+
+		String mark(CommentType t, String c) { return " " + t + "=" + Integer.toHexString(c.hashCode()) + "/" + c.length() + " "; }
+
+		/** remembers what the setup itself has written */
+		void record() throws Exception {
+			PropertyMapManager pm = currentProgram.getUsrPropertyManager();
+			pm.removePropertyMap(COMMENTS);
+			StringPropertyMap m = pm.createStringPropertyMap(COMMENTS);
+			for (Address a : (Iterable<Address>) () -> lst().getCommentAddressIterator(currentProgram.getMemory(), true)) {
+				StringBuilder b = new StringBuilder();
+				for (CommentType t : CommentType.values()) { String c = lst().getComment(t, a); if (c != null) b.append(mark(t, c)); }
+				m.add(a, b.toString());
+			}
+			AddressSet done = new AddressSet();
+			for (MemoryBlock b : currentProgram.getMemory().getBlocks()) if (b.isInitialized())
+				for (CodeUnit u : lst().getCodeUnits(new AddressSet(b.getStart(), b.getEnd()), true)) if (u instanceof Instruction || ((Data) u).isDefined()) done.add(u.getMinAddress(), u.getMaxAddress());
+			currentProgram.deleteAddressSetPropertyMap(UNITS);
+			currentProgram.createAddressSetPropertyMap(UNITS).set(done);
+		}
+
+		/** the types under HP41 have been made again */
+		DataType type(DataType t) {
+			DataType n = currentProgram.getDataTypeManager().getDataType(t.getCategoryPath(), t.getName());
+			return n != null ? n : t;
+		}
+
+		void restore() throws Exception {
+			monitor.setMessage("Restoring your names and comments");
+			record();
+			FunctionManager fm = currentProgram.getFunctionManager();
+			SymbolTable st = currentProgram.getSymbolTable();
+			int nu = 0, nn = 0, nc = 0, ns = 0, nv = 0;
+			List<String> lost = new ArrayList<>();
+			for (Map.Entry<Address, Unit> e : units.entrySet()) {
+				Address a = e.getKey();
+				Unit u = e.getValue();
+				boolean clear = true;
+				for (Address x = a; clear && x.compareTo(a.add(u.length - 1)) <= 0; x = x.add(1)) {
+					CodeUnit c = lst().getCodeUnitContaining(x);
+					if (c == null || c instanceof Instruction || ((Data) c).isDefined()) clear = false;
+				}
+				if (!clear) continue;		// the setup knows this place now
+				try {
+					if (u.type != null) lst().createData(a, type(u.type), u.length);
+					else {
+						if (u.context != null) currentProgram.getProgramContext().setRegisterValue(a, a.add(1), u.context);
+						DisassembleCommand cmd = new DisassembleCommand(new AddressSet(a, a), new AddressSet(a, a.add(u.length - 1)), false);
+						cmd.enableCodeAnalysis(false);
+						cmd.applyTo(currentProgram, monitor);
+					}
+					nu++;
+				}
+				catch (Exception x) { lost.add("code or data at " + a); }
+			}
+			for (Map.Entry<Address, List<Name>> e : names.entrySet()) {
+				Address a = e.getKey();
+				for (Name n : e.getValue()) {
+					try {
+						if (n.function && fm.getFunctionAt(a) == null && lst().getInstructionAt(a) != null) new CreateFunctionCmd(a).applyTo(currentProgram, monitor);
+						Function f = fm.getFunctionAt(a);
+						Symbol p = st.getPrimarySymbol(a), s = null;
+						for (Symbol o : st.getSymbols(a)) if (o.getName().equals(n.name)) s = o;
+						if (s != null) { if (n.primary && !s.isPrimary()) s.setPrimary(); }
+						else if (n.primary && f != null) f.setName(n.name, SourceType.USER_DEFINED);
+						else if (n.primary && n.only && p != null && p.getSource() != SourceType.DEFAULT) p.setName(n.name, SourceType.USER_DEFINED);
+						else { Symbol l = st.createLabel(a, n.name, SourceType.USER_DEFINED); if (n.primary) l.setPrimary(); }
+						nn++;
+					}
+					catch (Exception x) { lost.add("name " + n.name + " at " + a + ": " + x.getMessage()); }
+				}
+			}
+			for (Map.Entry<Address, Map<CommentType, String>> e : comments.entrySet()) for (Map.Entry<CommentType, String> c : e.getValue().entrySet()) {
+				String now = lst().getComment(c.getKey(), e.getKey()), mine = c.getValue();
+				if (mine.equals(now)) continue;
+				// without a record it may be the user's or that of an older version of this script: keep both
+				if (!recorded && now != null && !mine.contains(now)) mine = now + "\n" + mine;
+				lst().setComment(e.getKey(), c.getKey(), mine);
+				nc++;
+			}
+			for (Map.Entry<Address, Sign> e : signs.entrySet()) {
+				Function f = fm.getFunctionAt(e.getKey());
+				Sign g = e.getValue();
+				try {
+					if (f == null) throw new Exception("no longer a function");
+					List<ParameterImpl> ps = new ArrayList<>();
+					for (Var v : g.params) {
+						if (g.custom) valid(v.at);
+						ParameterImpl q = g.custom ? new ParameterImpl(v.name, type(v.type), v.at, currentProgram) : new ParameterImpl(v.name, type(v.type), currentProgram);
+						q.setComment(v.comment);
+						ps.add(q);
+					}
+					ReturnParameterImpl r = g.custom ? new ReturnParameterImpl(type(g.ret.type), g.ret.at, currentProgram) : new ReturnParameterImpl(type(g.ret.type), currentProgram);
+					f.updateFunction(g.conv, r, ps, g.custom ? Function.FunctionUpdateType.CUSTOM_STORAGE : Function.FunctionUpdateType.DYNAMIC_STORAGE_FORMAL_PARAMS, true, SourceType.USER_DEFINED);
+					f.setVarArgs(g.varargs);
+					ns++;
+				}
+				catch (Exception x) { lost.add("signature at " + e.getKey() + ": " + x.getMessage()); }
+			}
+			for (Map.Entry<Address, List<Var>> e : locals.entrySet()) for (Var v : e.getValue()) {
+				Function f = fm.getFunctionAt(e.getKey());
+				try {
+					if (f == null) throw new Exception("no longer a function");
+					valid(v.at);
+					LocalVariableImpl l = new LocalVariableImpl(v.name, v.first, type(v.type), v.at, currentProgram);
+					l.setComment(v.comment);
+					f.addLocalVariable(l, SourceType.USER_DEFINED);
+					nv++;
+				}
+				catch (Exception x) { lost.add("variable " + v.name + " at " + e.getKey() + ": " + x.getMessage()); }
+			}
+			report = String.format("Kept of yours: %d names, %d comments, %d signatures, %d variables, %d places with code or data", nn, nc, ns, nv, nu);
+			for (String l : lost) report += "\n  could not keep " + l;
+		}
+
+		/** up to December 2026 the registers A to N were elsewhere */
+		void valid(VariableStorage s) throws Exception {
+			for (ghidra.program.model.pcode.Varnode v : s.getVarnodes())
+				if (v.getAddress().isRegisterAddress() && currentProgram.getRegister(v.getAddress(), v.getSize()) == null) throw new Exception("made with an older version of the module");
 		}
 	}
 

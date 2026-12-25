@@ -14,7 +14,7 @@ out = []
 def mem(line):
     """in the code between braces, A B C M N and their parts are the macros of nut.slaspec"""
     k = line.index(" { ") + 1
-    return line[:k] + re.sub(r"\b([ABCMN](?:_ms|_x)?)\b(?!\()", r"$(\1)", line[k:])
+    return line[:k] + re.sub(r"\b([ABCMN](?:_ms|_x)?|ST)\b(?!\()", r"$(\1)", line[k:])
 
 
 
@@ -29,7 +29,8 @@ for a, n in enumerate(T):
     if n < 8:
         clr, st, tst = "ST = ST & 0x%02x;" % (0xff ^ 1 << n), "ST = ST | 0x%02x;" % (1 << n), "CARRY = (ST & 0x%02x) != 0;" % (1 << n)
     else:
-        clr, st, tst = "S%d = 0;" % n, "S%d = 1;" % n, "CARRY = S%d;" % n
+        r = {10: "S10_ROM", 11: "S11_push", 12: "S12_private", 13: "S13_running"}.get(n, "S%d" % n)
+        clr, st, tst = r + " = 0;", r + " = 1;", "CARRY = %s;" % r
     add('"S%d=" "0"' % n, "op=0x%03x" % (b | 0x04), clr)
     add('"S%d=" "1"' % n, "op=0x%03x" % (b | 0x08), st)
     add('"?S%d=1"' % n, "op=0x%03x" % (b | 0x0c), tst, True)

@@ -21,7 +21,7 @@ out = []
 def mem(line):
     """in the code between braces, A B C M N and their parts are the macros of nut.slaspec"""
     k = line.index(" { ") + 1
-    return line[:k] + re.sub(r"\b([ABCMN](?:_ms|_x)?)\b(?!\()", r"$(\1)", line[k:])
+    return line[:k] + re.sub(r"\b([ABCMN](?:_ms|_x)?|ST)\b(?!\()", r"$(\1)", line[k:])
 
 
 

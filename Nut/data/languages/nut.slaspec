@@ -34,26 +34,27 @@ define space register type=register_space size=2;
 define space cpu      type=ram_space      size=2;
 
 # one block, so that the parts have no names that Ghidra would take for registers.  8 bytes are free at each end
-define cpu offset=0 size=56 [ FILE ];
-@define A "FILE[320,64]"
-@define A_ms "FILE[336,48]"
-@define A_x "FILE[320,16]"
-@define B "FILE[256,64]"
-@define B_ms "FILE[272,48]"
-@define B_x "FILE[256,16]"
-@define C "FILE[192,64]"
-@define C_ms "FILE[208,48]"
-@define C_x "FILE[192,16]"
-@define M "FILE[128,64]"
-@define M_ms "FILE[144,48]"
-@define M_x "FILE[128,16]"
-@define N "FILE[64,64]"
-@define N_ms "FILE[80,48]"
-@define N_x "FILE[64,16]"
-@define C_b "FILE[192,8]"		# digits 1-0
-@define C_adr "FILE[208,16]"	# digits 6-3, an address for GOTOC, CXISA, C=STK and STK=C
+define cpu offset=0 size=72 [ FILE ];
+@define A "FILE[448,64]"
+@define A_ms "FILE[464,48]"
+@define A_x "FILE[448,16]"
+@define B "FILE[384,64]"
+@define B_ms "FILE[400,48]"
+@define B_x "FILE[384,16]"
+@define C "FILE[320,64]"
+@define C_ms "FILE[336,48]"
+@define C_x "FILE[320,16]"
+@define M "FILE[256,64]"
+@define M_ms "FILE[272,48]"
+@define M_x "FILE[256,16]"
+@define N "FILE[192,64]"
+@define N_ms "FILE[208,48]"
+@define N_x "FILE[192,16]"
+@define ST "FILE[184,8]"	# S0-S7
+@define C_b "FILE[320,8]"		# digits 1-0
+@define C_adr "FILE[336,16]"	# digits 6-3, an address for GOTOC, CXISA, C=STK and STK=C
 
-define register offset=0x40 size=1 [ G ST FO S8 S9 S10 S11 S12 S13 ];	# ST holds S0-S7
+define register offset=0x40 size=1 [ G _ FO S8 S9 S10_ROM S11_push S12_private S13_running ];
 define register offset=0x50 size=1 [ P Q CARRY ];
 define register offset=0x58 size=2 [ DADD PFAD PC RSP ];
 define register offset=0x70 size=4 [ contextreg ];
@@ -236,13 +237,13 @@ sdest: reloc is disp [ reloc = inst_start + disp; ] { export *[rom]:2 reloc; }
 :"C=C.A"  is $(N1) & op=0x3b0 { $(C) = $(C) & $(A); }
 
 #------------------------------------------------------------------------------------ status, flags, keys
-:"CLR ST" is $(N1) & op=0x3c4 { ST = 0; }
-:"ST=C"   is $(N1) & op=0x358 { ST = $(C_b); }
-:"C=ST"   is $(N1) & op=0x398 { $(C_x) = ($(C_x) & 0xf00) | zext(ST); }
-:"CST EX" is $(N1) & op=0x3d8 { local t:1 = $(C_b); $(C_x) = ($(C_x) & 0xf00) | zext(ST); ST = t; }
-:"F=SB"   is $(N1) & op=0x258 { FO = ST; }
-:"SB=F"   is $(N1) & op=0x298 { ST = FO; }
-:FEXSB    is $(N1) & op=0x2d8 { local t:1 = FO; FO = ST; ST = t; }
+:"CLR ST" is $(N1) & op=0x3c4 { $(ST) = 0; }
+:"ST=C"   is $(N1) & op=0x358 { $(ST) = $(C_b); }
+:"C=ST"   is $(N1) & op=0x398 { $(C_x) = ($(C_x) & 0xf00) | zext($(ST)); }
+:"CST EX" is $(N1) & op=0x3d8 { local t:1 = $(C_b); $(C_x) = ($(C_x) & 0xf00) | zext($(ST)); $(ST) = t; }
+:"F=SB"   is $(N1) & op=0x258 { FO = $(ST); }
+:"SB=F"   is $(N1) & op=0x298 { $(ST) = FO; }
+:FEXSB    is $(N1) & op=0x2d8 { local t:1 = FO; FO = $(ST); $(ST) = t; }
 :"RST KB" is $(N1) & op=0x3c8 { key_reset(); }
 :"CHK KB" is $(N1) & op=0x3cc [ cyk=1; globalset(inst_next,cyk); ] { CARRY = key_down(); }
 :"C=KEYS" is $(N1) & op=0x220 { local k:1 = key_code(); $(C_ms) = ($(C_ms) & 0xfffffffff00) | zext(k); }
